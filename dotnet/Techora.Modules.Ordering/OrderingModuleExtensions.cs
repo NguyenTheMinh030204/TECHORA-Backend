@@ -1,0 +1,24 @@
+using Microsoft.Extensions.DependencyInjection;
+using Techora.Modules.Ordering.Services;
+using Techora.Modules.Ordering.Workers;
+
+namespace Techora.Modules.Ordering;
+
+public static class OrderingModuleExtensions
+{
+    public static IServiceCollection AddOrderingModule(this IServiceCollection services)
+    {
+        services.AddScoped<IOrdersService, OrdersService>();
+        services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IShipmentService, ShipmentService>();
+        services.AddScoped<IReturnService, ReturnService>();
+
+        services.AddScoped<IOrderExpirationProcessor, OrderExpirationProcessor>();
+        services.AddScoped<IOutboxEventDispatcher, InProcessOutboxEventDispatcher>();
+        services.AddScoped<IOutboxProcessor, OutboxProcessor>();
+
+        services.AddHostedService<OrderExpirationBackgroundService>();
+        services.AddHostedService<OutboxPublisherBackgroundService>();
+        return services;
+    }
+}

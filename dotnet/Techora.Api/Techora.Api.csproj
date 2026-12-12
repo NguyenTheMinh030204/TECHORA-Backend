@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Techora.Shared\Techora.Shared.csproj" />
+    <ProjectReference Include="..\Techora.Infrastructure\Techora.Infrastructure.csproj" />
+    <ProjectReference Include="..\Techora.Modules.User\Techora.Modules.User.csproj" />
+    <ProjectReference Include="..\Techora.Modules.Catalog\Techora.Modules.Catalog.csproj" />
+    <ProjectReference Include="..\Techora.Modules.Commerce\Techora.Modules.Commerce.csproj" />
+    <ProjectReference Include="..\Techora.Modules.Ordering\Techora.Modules.Ordering.csproj" />
+    <ProjectReference Include="..\Techora.Modules.Portal\Techora.Modules.Portal.csproj" />
+  </ItemGroup>
+
+</Project>

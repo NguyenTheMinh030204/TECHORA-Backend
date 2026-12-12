@@ -1,0 +1,125 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Techora.Infrastructure.Persistence.Entities;
+using Techora.Modules.Catalog.Dtos;
+using Techora.Modules.User.Dtos;
+using Techora.Shared.Contracts;
+
+namespace Techora.Tests;
+
+public sealed class Phase2CatalogTests
+{
+    private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
+
+    private static async Task<HttpClient> CreateAuthenticatedClientAsync(TechoraApiFactory factory, string email, string phone, UserRole role)
+    {
+        await factory.SeedUserAsync(email, phone, "Techora@123", role);
+        var client = factory.CreateClient();
+        var loginResp = await client.PostAsJsonAsync("/nextgen/api/v1/auth/login", new LoginInitiateRequest(email, "Techora@123"));
+        var body = await loginResp.Content.ReadFromJsonAsync<ApiResponse<LoginInitiateResponse>>(JsonOpts);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!.Data!.AccessToken);
+        return client;
+    }
+
+    [Fact]
+    public async Task Category_Brand_Product_And_Review_FullLifecycle_Works()
+    {
+        using var factory = new TechoraApiFactory();
+        var adminClient = await CreateAuthenticatedClientAsync(factory, "admin.cat@techora.vn", "0951111111", UserRole.ADMIN);
+        var staffClient = await CreateAuthenticatedClientAsync(factory, "staff.cat@techora.vn", "0952222222", UserRole.STAFF);
+        var customerClient = await CreateAuthenticatedClientAsync(factory, "cust.cat@techora.vn", "0953333333", UserRole.CUSTOMER);
+        var publicClient = factory.CreateClient();
+
+        // 1. Create root & child category
+        var rootCatResp = await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/categories",
+            new CategoryPayloadRequest(null, "Điện thoại", "dien-thoai", "Smartphone", true, null));
+        Assert.Equal(HttpStatusCode.Created, rootCatResp.StatusCode);
+        var rootCat = (await rootCatResp.Content.ReadFromJsonAsync<ApiResponse<CategoryItemDto>>(JsonOpts))!.Data!;
+
+        var childCatResp = await staffClient.PostAsJsonAsync("/nextgen/api/v1/admin/categories",
+            new CategoryPayloadRequest(rootCat.CategoryId, "iPhone", "iphone", "Apple iPhone", true, null));
+        Assert.Equal(HttpStatusCode.Created, childCatResp.StatusCode);
+        var childCat = (await childCatResp.Content.ReadFromJsonAsync<ApiResponse<CategoryItemDto>>(JsonOpts))!.Data!;
+
+        // Staff must NOT delete category (ADMIN only -> 403)
+        var staffDeleteCat = await staffClient.DeleteAsync($"/nextgen/api/v1/admin/categories/{childCat.CategoryId}");
+        Assert.Equal(HttpStatusCode.Forbidden, staffDeleteCat.StatusCode);
+
+        // 2. Create brand linked to root category
+        var brandResp = await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/brands",
+            new BrandPayloadRequest("Apple", "apple", "https://cdn.techora.vn/apple.png", null, "Apple Inc", true, [rootCat.CategoryId]));
+        Assert.Equal(HttpStatusCode.Created, brandResp.StatusCode);
+        var brand = (await brandResp.Content.ReadFromJsonAsync<ApiResponse<BrandItemDto>>(JsonOpts))!.Data!;
+
+        var filteredBrands = await (await publicClient.GetAsync($"/nextgen/api/v1/brands?categoryId={rootCat.CategoryId}"))
+            .Content.ReadFromJsonAsync<ApiResponse<List<BrandItemDto>>>(JsonOpts);
+        Assert.Single(filteredBrands!.Data!);
+
+        // 3. Create product with variant & specs under child category
+        var prodResp = await staffClient.PostAsJsonAsync("/nextgen/api/v1/admin/products", new CreateAdminProductRequest(
+            childCat.CategoryId,
+            brand.BrandId,
+            "iPhone 16 Pro Max",
+            "Flagship Titanium",
+            "Bảo hành 12 tháng chính hãng TECHORA",
+            "ACTIVE",
+            [new CreateProductImageRequest("https://cdn.techora.vn/ip16.jpg", true, 0, null, null)],
+            [new CreateProductSpecRequest("Màn hình", "Kích thước", "6.9 inch Super Retina XDR", 0)],
+            [new CreateProductVariantRequest("IP16PM-256-TI", "Titan Sa Mạc", 8, 256, null, null, 34990000m, 32990000m, 34990000m, 15, 3, null)]));
+        Assert.Equal(HttpStatusCode.Created, prodResp.StatusCode);
+        var product = (await prodResp.Content.ReadFromJsonAsync<ApiResponse<ProductDto>>(JsonOpts))!.Data!;
+        Assert.Equal(32990000m, product.MinPrice);
+        Assert.Single(product.Variants);
+        Assert.Equal(15, product.Variants[0].AvailableQty);
+
+        // Public search by root category should include product from child category
+        var listResp = await (await publicClient.GetAsync($"/nextgen/api/v1/products?categoryId={rootCat.CategoryId}&search=iPhone"))
+            .Content.ReadFromJsonAsync<ApiResponse<ProductListResponseDto>>(JsonOpts);
+        Assert.Single(listResp!.Data!.Items);
+
+        // 4. Customer submits review; Admin replies & hides review
+        var revResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/reviews",
+            new CreateReviewRequest(product.ProductId, 1001, 5, "Máy rất đẹp, giao nhanh 2H!", null, null));
+        Assert.Equal(HttpStatusCode.Created, revResp.StatusCode);
+        var review = (await revResp.Content.ReadFromJsonAsync<ApiResponse<ReviewItemDto>>(JsonOpts))!.Data!;
+
+        var replyResp = await staffClient.PutAsJsonAsync($"/nextgen/api/v1/admin/reviews/{review.ReviewId}/reply",
+            new ReplyReviewRequest("TECHORA cảm ơn bạn đã ủng hộ!"));
+        Assert.Equal(HttpStatusCode.OK, replyResp.StatusCode);
+
+        var pubRevs = await (await publicClient.GetAsync($"/nextgen/api/v1/reviews/product/{product.ProductId}"))
+            .Content.ReadFromJsonAsync<ApiResponse<ProductReviewsResponseDto>>(JsonOpts);
+        Assert.Equal(1, pubRevs!.Data!.TotalReviews);
+        Assert.Equal(5.0, pubRevs.Data.AverageRating);
+
+        // Hide review -> public count becomes 0
+        var hideResp = await staffClient.PatchAsJsonAsync($"/nextgen/api/v1/admin/reviews/{review.ReviewId}/visibility",
+            new UpdateReviewVisibilityRequest("HIDDEN"));
+        Assert.Equal(HttpStatusCode.OK, hideResp.StatusCode);
+
+        var pubRevsAfterHide = await (await publicClient.GetAsync($"/nextgen/api/v1/reviews/product/{product.ProductId}"))
+            .Content.ReadFromJsonAsync<ApiResponse<ProductReviewsResponseDto>>(JsonOpts);
+        Assert.Equal(0, pubRevsAfterHide!.Data!.TotalReviews);
+    }
+
+    [Fact]
+    public async Task Storage_PresignedUrls_And_Confirm_Work()
+    {
+        using var factory = new TechoraApiFactory();
+        var staffClient = await CreateAuthenticatedClientAsync(factory, "staff.st@techora.vn", "0954444444", UserRole.STAFF);
+
+        var presignResp = await staffClient.PostAsJsonAsync("/nextgen/api/v1/storage/presigned-urls",
+            new CreatePresignedUrlsRequest("PRODUCTS", 1, null, [new PresignedFileSpec("iphone.png", "image/png", 102400)]));
+        Assert.Equal(HttpStatusCode.OK, presignResp.StatusCode);
+        var items = (await presignResp.Content.ReadFromJsonAsync<ApiResponse<List<StoragePresignedUploadItemDto>>>(JsonOpts))!.Data!;
+        Assert.Single(items);
+
+        var confirmResp = await staffClient.PostAsJsonAsync("/nextgen/api/v1/storage/confirm",
+            new ConfirmUploadRequest(items[0].UploadId, items[0].ObjectKey, true, 0));
+        Assert.Equal(HttpStatusCode.OK, confirmResp.StatusCode);
+        var confirmed = (await confirmResp.Content.ReadFromJsonAsync<ApiResponse<StorageFileResponseDto>>(JsonOpts))!.Data!;
+        Assert.Equal("CONFIRMED", confirmed.Status);
+    }
+}

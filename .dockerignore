@@ -1,0 +1,11 @@
+.git/
+.vs/
+.vscode/
+**/bin/
+**/obj/
+*.user
+*.suo
+*.log
+.env
+.env.local
+graphify-out/

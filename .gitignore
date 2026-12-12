@@ -1,0 +1,26 @@
+### .NET / Visual Studio / Rider ###
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+coverage/
+
+### VS Code ###
+.vscode/
+
+### Temp & Logs ###
+~$*.docx
+*.log
+jmeter/*.jtl
+jmeter/*.log
+
+### Environment ###
+.env
+.env.local
+
+### Graphify ###
+graphify-out/

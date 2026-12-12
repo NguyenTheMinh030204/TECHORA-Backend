@@ -1,0 +1,156 @@
+name: techora-dotnet
+
+services:
+  techora-mysql:
+    image: mysql:8.0
+    container_name: techora-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${TECHORA_DB_NAME:-Techora}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-techora123}
+    ports:
+      - "127.0.0.1:3308:3306"
+    volumes:
+      - techora_mysql_data:/var/lib/mysql
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  techora-redis:
+    image: redis:7-alpine
+    container_name: techora-redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-techora123}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-techora123}
+    ports:
+      - "127.0.0.1:6381:6379"
+    volumes:
+      - techora_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  techora-minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: techora-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-techoraadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-techoraadmin123}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_CORS_ORIGIN:-http://localhost:3000,http://localhost:5173}
+    ports:
+      - "127.0.0.1:9010:9000"
+      - "127.0.0.1:9011:9001"
+    volumes:
+      - techora_minio_data:/data
+
+  techora-minio-init:
+    image: cgr.dev/chainguard/minio-client:latest
+    container_name: techora-minio-init
+    depends_on:
+      - techora-minio
+    restart: on-failure
+    environment:
+      MC_HOST_local: http://${MINIO_ACCESS_KEY:-techoraadmin}:${MINIO_SECRET_KEY:-techoraadmin123}@techora-minio:9000
+    command: mb --ignore-existing local/products local/reviews local/banner local/brands local/avatars
+
+  techora-kafka:
+    image: apache/kafka:3.9.0
+    container_name: techora-kafka
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9095:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://techora-kafka:9092,EXTERNAL://localhost:9095
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@techora-kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes:
+      - techora_kafka_data:/var/lib/kafka/data
+
+  techora-dbx:
+    image: t8y2/dbx:latest
+    container_name: techora-dbx
+    restart: unless-stopped
+    depends_on:
+      techora-mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4226:4224"
+    volumes:
+      - techora_dbx_data:/app/data
+
+  techora-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: techora-api
+    profiles: ["full"]
+    restart: unless-stopped
+    depends_on:
+      techora-mysql:
+        condition: service_healthy
+      techora-redis:
+        condition: service_healthy
+      techora-minio:
+        condition: service_started
+      techora-kafka:
+        condition: service_started
+    ports:
+      - "5080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: "Server=techora-mysql;Port=3306;Database=${TECHORA_DB_NAME:-Techora};User=root;Password=${DB_PASSWORD:-techora123};"
+      Redis__ConnectionString: "techora-redis:6379,password=${REDIS_PASSWORD:-techora123},abortConnect=false"
+      Jwt__SecretKey: ${JWT_SECRET_KEY:-TECHORA_DEV_ONLY_REPLACE_WITH_ENV_SECRET_KEY_MIN_64_CHARS_2026!}
+      Jwt__AccessExpirationSeconds: ${JWT_ACCESS_EXPIRATION:-1800}
+      Jwt__RefreshExpirationSeconds: ${JWT_REFRESH_EXPIRATION:-604800}
+      Auth__LoginOtpRequired: ${AUTH_LOGIN_OTP_REQUIRED:-false}
+      Auth__CookieSecure: ${AUTH_COOKIE_SECURE:-false}
+      Mail__Host: smtp.gmail.com
+      Mail__Port: 587
+      Mail__Username: ${MAIL_USERNAME:-}
+      Mail__Password: ${MAIL_PASSWORD:-}
+      Sms__ApiKey: ${SMS_API_KEY:-}
+      Sms__SecretKey: ${SMS_SECRET_KEY:-}
+      Sms__Sandbox: ${SMS_SANDBOX:-true}
+      Minio__Endpoint: http://techora-minio:9000
+      Minio__PublicEndpoint: ${MINIO_PUBLIC_ENDPOINT:-http://localhost:9010}
+      Minio__AccessKey: ${MINIO_ACCESS_KEY:-techoraadmin}
+      Minio__SecretKey: ${MINIO_SECRET_KEY:-techoraadmin123}
+      InventoryResilience__Enabled: ${ORDER_INVENTORY_RESILIENCE_ENABLED:-true}
+      InventoryResilience__FailureThreshold: ${ORDER_INVENTORY_FAILURE_THRESHOLD:-5}
+      InventoryResilience__OpenDurationMs: ${ORDER_INVENTORY_OPEN_DURATION_MS:-15000}
+      InventoryResilience__MaxConcurrent: ${ORDER_INVENTORY_MAX_CONCURRENT:-100}
+      InventoryResilience__AcquireTimeoutMs: ${ORDER_INVENTORY_ACQUIRE_TIMEOUT_MS:-2000}
+      Kafka__BootstrapServers: techora-kafka:9092
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  techora_mysql_data:
+  techora_redis_data:
+  techora_minio_data:
+  techora_kafka_data:
+  techora_dbx_data:
