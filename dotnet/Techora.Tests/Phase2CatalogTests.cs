@@ -32,7 +32,7 @@ public sealed class Phase2CatalogTests
         var customerClient = await CreateAuthenticatedClientAsync(factory, "cust.cat@techora.vn", "0953333333", UserRole.CUSTOMER);
         var publicClient = factory.CreateClient();
 
-        // 1. Create root & child category
+        // 1. Tạo danh mục cha và danh mục con
         var rootCatResp = await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/categories",
             new CategoryPayloadRequest(null, "Điện thoại", "dien-thoai", "Smartphone", true, null));
         Assert.Equal(HttpStatusCode.Created, rootCatResp.StatusCode);
@@ -43,11 +43,11 @@ public sealed class Phase2CatalogTests
         Assert.Equal(HttpStatusCode.Created, childCatResp.StatusCode);
         var childCat = (await childCatResp.Content.ReadFromJsonAsync<ApiResponse<CategoryItemDto>>(JsonOpts))!.Data!;
 
-        // Staff must NOT delete category (ADMIN only -> 403)
+        // Staff không được phép xóa danh mục (chỉ ADMIN mới được -> 403)
         var staffDeleteCat = await staffClient.DeleteAsync($"/nextgen/api/v1/admin/categories/{childCat.CategoryId}");
         Assert.Equal(HttpStatusCode.Forbidden, staffDeleteCat.StatusCode);
 
-        // 2. Create brand linked to root category
+        // 2. Tạo thương hiệu gắn với danh mục cha
         var brandResp = await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/brands",
             new BrandPayloadRequest("Apple", "apple", "https://cdn.techora.vn/apple.png", null, "Apple Inc", true, [rootCat.CategoryId]));
         Assert.Equal(HttpStatusCode.Created, brandResp.StatusCode);
@@ -57,7 +57,7 @@ public sealed class Phase2CatalogTests
             .Content.ReadFromJsonAsync<ApiResponse<List<BrandItemDto>>>(JsonOpts);
         Assert.Single(filteredBrands!.Data!);
 
-        // 3. Create product with variant & specs under child category
+        // 3. Tạo sản phẩm kèm biến thể và thông số thuộc danh mục con
         var prodResp = await staffClient.PostAsJsonAsync("/nextgen/api/v1/admin/products", new CreateAdminProductRequest(
             childCat.CategoryId,
             brand.BrandId,
@@ -74,12 +74,12 @@ public sealed class Phase2CatalogTests
         Assert.Single(product.Variants);
         Assert.Equal(15, product.Variants[0].AvailableQty);
 
-        // Public search by root category should include product from child category
+        // Tìm kiếm public theo danh mục cha phải trả về cả sản phẩm ở danh mục con
         var listResp = await (await publicClient.GetAsync($"/nextgen/api/v1/products?categoryId={rootCat.CategoryId}&search=iPhone"))
             .Content.ReadFromJsonAsync<ApiResponse<ProductListResponseDto>>(JsonOpts);
         Assert.Single(listResp!.Data!.Items);
 
-        // 4. Customer submits review; Admin replies & hides review
+        // 4. Khách gửi đánh giá; Admin phản hồi rồi ẩn đánh giá đó
         var revResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/reviews",
             new CreateReviewRequest(product.ProductId, 1001, 5, "Máy rất đẹp, giao nhanh 2H!", null, null));
         Assert.Equal(HttpStatusCode.Created, revResp.StatusCode);
@@ -94,7 +94,7 @@ public sealed class Phase2CatalogTests
         Assert.Equal(1, pubRevs!.Data!.TotalReviews);
         Assert.Equal(5.0, pubRevs.Data.AverageRating);
 
-        // Hide review -> public count becomes 0
+        // Ẩn đánh giá xong thì số lượng hiển thị public phải về 0
         var hideResp = await staffClient.PatchAsJsonAsync($"/nextgen/api/v1/admin/reviews/{review.ReviewId}/visibility",
             new UpdateReviewVisibilityRequest("HIDDEN"));
         Assert.Equal(HttpStatusCode.OK, hideResp.StatusCode);

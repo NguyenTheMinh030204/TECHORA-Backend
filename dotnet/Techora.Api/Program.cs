@@ -23,7 +23,7 @@ using Techora.Shared.Security;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Normalize legacy Spring-style boolean env values ("0"/"1"/"yes"/"no") before Options binding.
+// Chuẩn hóa mấy biến env kiểu boolean cũ của Spring ("0"/"1"/"yes"/"no") trước khi bind vào Options.
 foreach (var key in new[]
 {
     "Auth:LoginOtpRequired",
@@ -43,7 +43,7 @@ foreach (var key in new[]
     };
 }
 
-// Bind strongly-typed options
+// Bind các cấu hình Options
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
 builder.Services.Configure<MailOptions>(builder.Configuration.GetSection(MailOptions.SectionName));
@@ -51,14 +51,14 @@ builder.Services.Configure<SmsOptions>(builder.Configuration.GetSection(SmsOptio
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 builder.Services.Configure<InventoryResilienceOptions>(builder.Configuration.GetSection(InventoryResilienceOptions.SectionName));
 
-// Database: EF Core + MySQL 8 (allow test override via Testing environment)
+// Kết nối MySQL qua EF Core (môi trường Testing thì bỏ qua để test tự inject DB riêng)
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 if (!builder.Environment.IsEnvironment("Testing") && !string.IsNullOrWhiteSpace(connectionString))
 {
     builder.Services.AddDbContext<TechoraDbContext>(opt => opt.UseMySQL(connectionString));
 }
 
-// Redis (graceful connect with abortConnect=false; fallback cache remains active if Redis is unavailable)
+// Kết nối Redis (bật abortConnect=false để nếu Redis chưa lên thì vẫn fallback sang cache cục bộ)
 var redisConn = builder.Configuration["Redis:ConnectionString"];
 if (!builder.Environment.IsEnvironment("Testing") && !string.IsNullOrWhiteSpace(redisConn))
 {
@@ -71,18 +71,18 @@ if (!builder.Environment.IsEnvironment("Testing") && !string.IsNullOrWhiteSpace(
 }
 builder.Services.AddSingleton<ICacheStore, RedisCacheStore>();
 
-// Outbound OTP delivery (MailKit SMTP + eSMS HttpClient)
+// Gửi OTP ra ngoài qua MailKit SMTP và eSMS
 builder.Services.AddHttpClient("eSms", c => c.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddScoped<IOtpSender, OtpSenderService>();
 
-// Register Domain Modules
+// Đăng ký các module nghiệp vụ
 builder.Services.AddUserModule();
 builder.Services.AddCatalogModule();
 builder.Services.AddCommerceModule();
 builder.Services.AddOrderingModule();
 builder.Services.AddPortalModule();
 
-// Controllers + uniform ApiResponse validation error format
+// Đăng ký Controller từ các module và chuẩn hóa lỗi validation về chung format ApiResponse
 builder.Services.AddControllers()
     .AddApplicationPart(typeof(UserModuleExtensions).Assembly)
     .AddApplicationPart(typeof(CatalogModuleExtensions).Assembly)
@@ -109,7 +109,7 @@ builder.Services.AddControllers()
 
 builder.Services.AddOpenApi();
 
-// CORS aligned with Frontend origins (credentials enabled for HttpOnly refresh cookie)
+// Cấu hình CORS khớp với origin của Frontend (bật credentials để gửi kèm HttpOnly refresh cookie)
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
     ?? ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"];
 
@@ -122,7 +122,7 @@ builder.Services.AddCors(opt =>
             .AllowCredentials());
 });
 
-// JWT Bearer Authentication with strict token-type, blacklist, lock-status & tokenVersion checks
+// Cấu hình JWT Bearer, kiểm tra kỹ loại token, blacklist, trạng thái khóa tài khoản và tokenVersion
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 if (string.IsNullOrWhiteSpace(jwtOptions.SecretKey) || jwtOptions.SecretKey.Length < 32)
 {

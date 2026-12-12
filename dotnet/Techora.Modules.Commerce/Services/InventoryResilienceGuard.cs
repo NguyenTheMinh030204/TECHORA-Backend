@@ -4,10 +4,7 @@ using Techora.Shared.Options;
 
 namespace Techora.Modules.Commerce.Services;
 
-/// <summary>
-/// Bulkhead (SemaphoreSlim) and circuit breaker guard protecting inventory reservation
-/// operations against downstream DB saturation, mirroring Java's order.inventory.resilience.
-/// </summary>
+// Chặn quá tải (SemaphoreSlim) và circuit breaker cho luồng giữ hàng, tránh làm sập DB khi request dồn lên.
 public interface IInventoryResilienceGuard
 {
     Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken ct);
@@ -56,7 +53,7 @@ public sealed class InventoryResilienceGuard : IInventoryResilienceGuard, IDispo
         }
         catch (AppException)
         {
-            // Business errors (e.g. insufficient stock) do not trip the infrastructure circuit breaker.
+            // Lỗi nghiệp vụ (như hết hàng) thì không tính là lỗi hạ tầng để kích hoạt circuit breaker.
             throw;
         }
         catch (OperationCanceledException)

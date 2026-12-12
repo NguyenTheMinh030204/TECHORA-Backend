@@ -26,7 +26,7 @@ public static class DatabaseInitializer
             return;
         }
 
-        // Retry briefly on startup so containerised MySQL finishes accepting connections.
+        // Thử kết nối lại vài lần lúc khởi động phòng trường hợp container MySQL chưa lên kịp.
         for (var attempt = 1; attempt <= 5; attempt++)
         {
             try

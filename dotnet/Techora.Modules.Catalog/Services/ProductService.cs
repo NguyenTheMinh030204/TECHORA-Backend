@@ -65,7 +65,7 @@ public sealed class ProductService : IProductService
 
         if (categoryId.HasValue)
         {
-            // Include descendant categories so filtering by root category returns all branch products.
+            // Gom luôn danh mục con để khi lọc theo danh mục cha vẫn ra đủ sản phẩm bên trong.
             var branchIds = await CollectCategoryBranchIdsAsync(categoryId.Value, ct);
             query = query.Where(p => branchIds.Contains(p.CategoryId));
         }

@@ -75,7 +75,7 @@ public sealed class Phase4OrderingTests
         var product = await SeedProductAsync(adminClient, "SKU-E2E-01", 20000000m, onHandQty: 5);
         var variantId = product.Variants[0].VariantId;
 
-        // Create a 1,000,000 FIXED voucher
+        // Tạo voucher giảm cố định 1,000,000
         var now = DateTime.UtcNow;
         var vResp = await adminClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/vouchers",
@@ -83,7 +83,7 @@ public sealed class Phase4OrderingTests
                 now.AddMinutes(-1).ToString("O"), now.AddDays(5).ToString("O"), true));
         Assert.Equal(HttpStatusCode.Created, vResp.StatusCode);
 
-        // 1. Place BANK_TRANSFER order (qty 1 -> 20M - 1M = 19M)
+        // 1. Đặt đơn chuyển khoản (SL 1 -> 20M - 1M = 19M)
         var createReq = new CreateOrderRequest(
             "Nguyễn Văn A", "0973333333", "123 Lê Lợi, Q1, TP.HCM",
             PaymentMethod: "BANK_TRANSFER", ShippingMethod: "standard", ShippingFee: 0m,
@@ -95,7 +95,7 @@ public sealed class Phase4OrderingTests
         Assert.Equal(19000000m, created.TotalAmount);
         Assert.NotNull(created.PaymentDeadline);
 
-        // 2. Create QR Payment Intent & Simulate Payment Success
+        // 2. Tạo mã thanh toán QR và giả lập thanh toán thành công
         var intentResp = await customerClient.PostAsJsonAsync(
             "/nextgen/api/v1/payments/create-intent",
             new CreatePaymentIntentRequest(created.OrderId, "BANK_TRANSFER"));
@@ -110,7 +110,7 @@ public sealed class Phase4OrderingTests
         Assert.Equal("PAID", payData.PaymentStatus);
         Assert.Equal("WAITING_CONFIRMATION", payData.OrderStatus);
 
-        // 3. Staff confirms order -> auto-creates Shipment
+        // 3. Nhân viên xác nhận đơn -> hệ thống tự tạo vận đơn
         var confirmResp = await staffClient.PostAsJsonAsync(
             $"/nextgen/api/v1/admin/orders/{created.OrderId}/confirm",
             new ConfirmOrderRequest("GHN", "Duyệt giao nhanh"));
@@ -119,7 +119,7 @@ public sealed class Phase4OrderingTests
         Assert.Equal("CONFIRMED", confirmed.Status);
         Assert.StartsWith("GHN-", confirmed.TrackingCode);
 
-        // 4. Pack & Export physical stock (MB03) -> onHand drops 5 -> 4, reserved 1 -> 0
+        // 4. Đóng gói & xuất kho thực tế (MB03) -> onHand giảm 5 -> 4, reserved 1 -> 0
         var packResp = await staffClient.PostAsJsonAsync(
             $"/nextgen/api/v1/admin/orders/{created.OrderId}/pack-export",
             new PackExportOrderRequest("Đóng gói chống sốc"));
@@ -129,7 +129,7 @@ public sealed class Phase4OrderingTests
         Assert.Single(packed.ExportedItems);
         Assert.Equal(4, packed.ExportedItems[0].RemainingOnHand);
 
-        // 5. Shipment transitions: IN_TRANSIT -> DELIVERED (syncs Order -> COMPLETED)
+        // 5. Chuyển trạng thái vận đơn: IN_TRANSIT -> DELIVERED (tự đồng bộ đơn sang COMPLETED)
         var inTransit = await staffClient.PutAsJsonAsync(
             $"/nextgen/api/v1/admin/shipments/{confirmed.ShipmentId}/status",
             new ShipmentStatusUpdateRequest("IN_TRANSIT", "Đang giao"));
@@ -142,11 +142,11 @@ public sealed class Phase4OrderingTests
         var deliveredData = (await delivered.Content.ReadFromJsonAsync<ApiResponse<ShipmentStatusSyncResponseDto>>(JsonOpts))!.Data!;
         Assert.Equal("COMPLETED", deliveredData.OrderStatus);
 
-        // Public tracking works
+        // Tra cứu đơn hàng public hoạt động bình thường
         var trackResp = await publicClient.GetAsync($"/nextgen/api/v1/shipments/track/{confirmed.TrackingCode}");
         Assert.Equal(HttpStatusCode.OK, trackResp.StatusCode);
 
-        // 6. Customer submits 7-day return request -> Staff inspects & approves (MB04 restock: 4 -> 5)
+        // 6. Khách gửi yêu cầu đổi trả trong 7 ngày -> nhân viên kiểm tra & duyệt (nhập lại kho MB04: 4 -> 5)
         var retResp = await customerClient.PostAsJsonAsync(
             "/nextgen/api/v1/returns",
             new CreateReturnRequest(
@@ -165,7 +165,7 @@ public sealed class Phase4OrderingTests
         Assert.Equal("APPROVED", inspected.Status);
         Assert.Equal(1, inspected.RestockedCount);
 
-        // Verify inventory restored to 5 and Admin Payment Ledger reflects PAID amount
+        // Kiểm tra tồn kho đã hồi về 5 và sổ thanh toán Admin ghi nhận đúng số tiền PAID
         var invDetail = await (await staffClient.GetAsync($"/nextgen/api/v1/admin/inventories/{variantId}"))
             .Content.ReadFromJsonAsync<ApiResponse<AdminInventoryDetailResponseDto>>(JsonOpts);
         Assert.Equal(5, invDetail!.Data!.OnHandQty);
@@ -183,7 +183,7 @@ public sealed class Phase4OrderingTests
         var customer1 = await CreateAuthenticatedClientAsync(factory, "cust1.c4@techora.vn", "0975555551", UserRole.CUSTOMER);
         var customer2 = await CreateAuthenticatedClientAsync(factory, "cust2.c4@techora.vn", "0975555552", UserRole.CUSTOMER);
 
-        // Only 1 unit in stock!
+        // Trong kho chỉ còn đúng 1 sản phẩm!
         var product = await SeedProductAsync(adminClient, "SKU-RACE-01", 30000000m, onHandQty: 1);
         var variantId = product.Variants[0].VariantId;
 
@@ -217,7 +217,7 @@ public sealed class Phase4OrderingTests
         var product = await SeedProductAsync(adminClient, "SKU-CAN-01", 10000000m, onHandQty: 3);
         var variantId = product.Variants[0].VariantId;
 
-        // 1. Create BANK_TRANSFER order -> Staff confirms payment -> Customer cancels -> Staff resolves refund
+        // 1. Tạo đơn BANK_TRANSFER -> Nhân viên xác nhận thanh toán -> Khách hủy đơn -> Nhân viên xử lý hoàn tiền
         var o1Resp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/orders", new CreateOrderRequest(
             "Trần B", "0978888888", "Hà Nội", PaymentMethod: "BANK_TRANSFER", BuyNow: true,
             Items: [new OrderItemRequest(variantId, 1)]));
@@ -241,7 +241,7 @@ public sealed class Phase4OrderingTests
         var refunded = (await refundResp.Content.ReadFromJsonAsync<ApiResponse<OrderDetailResponseDto>>(JsonOpts))!.Data!;
         Assert.Equal("REFUNDED", refunded.PaymentStatus);
 
-        // 2. COD order -> Confirm -> Pack -> IN_TRANSIT -> FailDelivery -> Warehouse receive-return (MB04)
+        // 2. Đơn COD -> Xác nhận -> Đóng gói -> IN_TRANSIT -> Giao thất bại -> Kho nhận hàng hoàn (MB04)
         var o2Resp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/orders", new CreateOrderRequest(
             "Trần B", "0978888888", "Hà Nội", PaymentMethod: "COD", BuyNow: true,
             Items: [new OrderItemRequest(variantId, 1)]));
@@ -267,7 +267,7 @@ public sealed class Phase4OrderingTests
         var recData = (await recRet.Content.ReadFromJsonAsync<ApiResponse<OrderDetailResponseDto>>(JsonOpts))!.Data!;
         Assert.Equal("CANCELLED", recData.Status);
 
-        // Inventory must be back to full 3 units
+        // Tồn kho phải hồi về đủ 3 sản phẩm
         var inv = await (await staffClient.GetAsync($"/nextgen/api/v1/admin/inventories/{variantId}"))
             .Content.ReadFromJsonAsync<ApiResponse<AdminInventoryDetailResponseDto>>(JsonOpts);
         Assert.Equal(3, inv!.Data!.OnHandQty);
@@ -289,7 +289,7 @@ public sealed class Phase4OrderingTests
             Items: [new OrderItemRequest(variantId, 2)]));
         var order = (await orderResp.Content.ReadFromJsonAsync<ApiResponse<CreateOrderResponseDto>>(JsonOpts))!.Data!;
 
-        // Simulate 31 minutes elapsed by expiring the stock reservation timestamp
+        // Giả lập đã quá 31 phút bằng cách chỉnh mốc hết hạn giữ hàng về quá khứ
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TechoraDbContext>();
@@ -303,7 +303,7 @@ public sealed class Phase4OrderingTests
 
             var outboxProcessor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
             var processedCount = await outboxProcessor.ProcessPendingBatchAsync();
-            Assert.True(processedCount >= 2); // ORDER_CREATED + ORDER_EXPIRED
+            Assert.True(processedCount >= 2); // Gồm ORDER_CREATED và ORDER_EXPIRED
 
             var refreshedOrder = await db.Orders.SingleAsync(o => o.OrderId == order.OrderId);
             Assert.Equal("CANCELLED", refreshedOrder.Status);

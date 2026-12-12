@@ -83,7 +83,7 @@ public sealed class AdminInventoryService : IAdminInventoryService
 
         var items = rows.Select(MapInventoryItem).ToList();
 
-        // Global summary across all warehouse inventory rows.
+        // Tính tổng hợp tồn kho trên toàn bộ các dòng trong kho.
         var allStats = await _db.Inventories
             .AsNoTracking()
             .Select(i => new { i.OnHandQty, i.ReservedQty, i.MinThreshold })

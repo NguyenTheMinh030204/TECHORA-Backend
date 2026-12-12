@@ -3,7 +3,7 @@ using Techora.Shared.Contracts;
 
 namespace Techora.Modules.Portal.Dtos;
 
-// ==================== BANNER ====================
+// DTO Banner
 public sealed record BannerItemDto(
     long Id,
     string Title,
@@ -13,7 +13,7 @@ public sealed record BannerItemDto(
     string CtaText,
     string Type);
 
-// ==================== FAQ ====================
+// DTO FAQ
 public sealed record FaqRequest(
     [Required(ErrorMessage = "Danh mục FAQ không được để trống")]
     string? Category,
@@ -38,7 +38,7 @@ public sealed record FaqGroupResponseDto(
     string Category,
     List<FaqResponseDto> Items);
 
-// ==================== NOTIFICATION ====================
+// DTO Thông báo
 public sealed record NotificationResponseDto(
     long NotificationId,
     long? OrderId,
@@ -57,7 +57,7 @@ public sealed record NotificationReadResponseDto(
     int UpdatedCount,
     long RemainingUnread);
 
-// ==================== SUPPORT TICKET ====================
+// DTO Phiếu hỗ trợ
 public sealed record SupportTicketCreateRequest(
     [Required(ErrorMessage = "Tiêu đề phiếu hỗ trợ không được để trống")]
     string? Subject,
@@ -91,7 +91,7 @@ public sealed class AdminSupportTicketListResponseDto : PageResponse<SupportTick
     public Dictionary<string, long> StatusCounts { get; init; } = [];
 }
 
-// ==================== AUDIT LOG ====================
+// DTO Nhật ký hệ thống (Audit Log)
 public sealed record AuditLogItemResponseDto(
     long LogId,
     long? UserId,
@@ -105,7 +105,7 @@ public sealed record AuditLogItemResponseDto(
 
 public sealed class AuditLogListResponseDto : PageResponse<AuditLogItemResponseDto>;
 
-// ==================== REPORTS ====================
+// DTO Báo cáo thống kê
 public sealed record TopSellingItemResponseDto(
     int Rank,
     long ProductId,
@@ -177,7 +177,7 @@ public sealed record RevenueAnalyticsResponseDto(
     List<RevenueCategoryBreakdownDto> ByCategory,
     List<RevenueBrandBreakdownDto> ByBrand);
 
-// ==================== REALTIME SSE ====================
+// DTO Realtime SSE
 public sealed record PortalRealtimeEventDto(
     string EventId,
     string Domain,

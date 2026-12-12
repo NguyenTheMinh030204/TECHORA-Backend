@@ -74,7 +74,7 @@ public sealed class Phase3CommerceTests
         var product = await SeedProductAsync(adminClient, "SKU-CART-01", 20000000m, onHandQty: 5);
         var variantId = product.Variants[0].VariantId;
 
-        // 1. Create an active Flash Sale for this variant -> Cart should reflect promo price
+        // 1. Tạo Flash Sale đang chạy cho biến thể này -> giỏ hàng phải tự ăn giá khuyến mãi
         var now = DateTime.UtcNow;
         var promoResp = await adminClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/promotions",
@@ -87,18 +87,18 @@ public sealed class Phase3CommerceTests
                 [new PromotionVariantItemRequest(variantId, 18000000m)]));
         Assert.Equal(HttpStatusCode.Created, promoResp.StatusCode);
 
-        // 2. Add 2 items to cart
+        // 2. Thêm 2 sản phẩm vào giỏ hàng
         var addResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/cart/items", new CartItemAddRequest(variantId, 2));
         Assert.Equal(HttpStatusCode.Created, addResp.StatusCode);
         var added = (await addResp.Content.ReadFromJsonAsync<ApiResponse<CartItemAddResponseDto>>(JsonOpts))!.Data!;
         Assert.Equal(2, added.Quantity);
         Assert.Equal(2, added.TotalCartItems);
 
-        // 3. Exceeding stock fails with 400 INSUFFICIENT_STOCK
+        // 3. Thêm vượt quá tồn kho phải báo lỗi 400 INSUFFICIENT_STOCK
         var overStockResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/cart/items", new CartItemAddRequest(variantId, 4));
         Assert.Equal(HttpStatusCode.BadRequest, overStockResp.StatusCode);
 
-        // 4. GET cart verifies Flash Sale price (18,000,000 * 2 = 36,000,000)
+        // 4. Lấy giỏ hàng để kiểm tra giá Flash Sale (18,000,000 * 2 = 36,000,000)
         var cartResp = await customerClient.GetAsync("/nextgen/api/v1/cart");
         Assert.Equal(HttpStatusCode.OK, cartResp.StatusCode);
         var cart = (await cartResp.Content.ReadFromJsonAsync<ApiResponse<CartResponseDto>>(JsonOpts))!.Data!;
@@ -107,7 +107,7 @@ public sealed class Phase3CommerceTests
         Assert.Equal(18000000m, cart.Items[0].CurrentPrice);
         Assert.Equal(36000000m, cart.Subtotal);
 
-        // 5. Update quantity to 3
+        // 5. Cập nhật số lượng lên 3
         var updResp = await customerClient.PutAsJsonAsync(
             $"/nextgen/api/v1/cart/items/{added.CartItemId}",
             new CartItemUpdateRequest(3));
@@ -116,7 +116,7 @@ public sealed class Phase3CommerceTests
         Assert.Equal(3, updated.Quantity);
         Assert.Equal(54000000m, updated.NewSubtotal);
 
-        // 6. Sync guest cart with 1 valid + 1 nonexistent variant
+        // 6. Đồng bộ giỏ hàng khách vãng lai gồm 1 biến thể hợp lệ và 1 biến thể không tồn tại
         var syncResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/cart/sync", new
         {
             items = new object[]
@@ -131,13 +131,13 @@ public sealed class Phase3CommerceTests
         Assert.Equal(4, synced.TotalItems);
         Assert.Single(synced.SkippedItems);
 
-        // 7. Remove item & clear cart
+        // 7. Xóa từng món rồi dọn sạch giỏ hàng
         var delResp = await customerClient.DeleteAsync($"/nextgen/api/v1/cart/items/{added.CartItemId}");
         Assert.Equal(HttpStatusCode.OK, delResp.StatusCode);
         var clearResp = await customerClient.DeleteAsync("/nextgen/api/v1/cart/clear");
         Assert.Equal(HttpStatusCode.OK, clearResp.StatusCode);
 
-        // 8. Wishlist toggle add -> list -> toggle remove
+        // 8. Bật/tắt yêu thích: thêm -> xem danh sách -> bỏ thích
         var toggleAdd = await customerClient.PostAsJsonAsync(
             "/nextgen/api/v1/wishlists/toggle",
             new WishlistToggleRequest(product.ProductId));
@@ -168,11 +168,11 @@ public sealed class Phase3CommerceTests
         var product = await SeedProductAsync(adminClient, "SKU-INV-01", 15000000m, onHandQty: 10, minThreshold: 5);
         var variantId = product.Variants[0].VariantId;
 
-        // Customer forbidden from admin inventory
+        // Customer không được truy cập API quản lý kho của admin
         var custResp = await customerClient.GetAsync("/nextgen/api/v1/admin/inventories");
         Assert.Equal(HttpStatusCode.Forbidden, custResp.StatusCode);
 
-        // Staff lists inventories + summary
+        // Staff xem danh sách tồn kho và thống kê tổng hợp
         var listResp = await staffClient.GetAsync("/nextgen/api/v1/admin/inventories?keyword=SKU-INV-01");
         Assert.Equal(HttpStatusCode.OK, listResp.StatusCode);
         var listData = (await listResp.Content.ReadFromJsonAsync<ApiResponse<AdminInventoryListResponseDto>>(JsonOpts))!.Data!;
@@ -180,7 +180,7 @@ public sealed class Phase3CommerceTests
         Assert.Equal("IN_STOCK", listData.Content[0].Status);
         Assert.Equal(10, listData.Summary.TotalOnHand);
 
-        // Reserve 4 units, then verify adjustment below reservedQty (4) is rejected
+        // Giữ 4 sản phẩm, sau đó kiểm tra nếu điều chỉnh tồn xuống dưới mức đang giữ (4) thì phải bị chặn
         using (var scope = factory.Services.CreateScope())
         {
             var resSvc = scope.ServiceProvider.GetRequiredService<IStockReservationService>();
@@ -193,7 +193,7 @@ public sealed class Phase3CommerceTests
             new InventoryAdjustmentRequest(variantId, null, 2, "Kiểm kê sai dưới mức giữ chỗ"));
         Assert.Equal(HttpStatusCode.BadRequest, invalidAdj.StatusCode);
 
-        // Valid MB05 adjustment down to 6 (available = 6 - 4 = 2 <= minThreshold 5 -> LOW_STOCK)
+        // Điều chỉnh kho hợp lệ (MB05) xuống 6 (khả dụng = 6 - 4 = 2 <= ngưỡng 5 -> LOW_STOCK)
         var adjResp = await staffClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/inventories/adjustments",
             new InventoryAdjustmentRequest(variantId, null, 6, "Kiểm kê định kỳ quý"));
@@ -205,14 +205,14 @@ public sealed class Phase3CommerceTests
         Assert.Equal(-4, adj.QuantityChange);
         Assert.Equal(2, adj.AvailableQty);
 
-        // Detail endpoint includes recent transaction
+        // Endpoint chi tiết phải trả kèm giao dịch kho gần nhất
         var detailResp = await staffClient.GetAsync($"/nextgen/api/v1/admin/inventories/{variantId}");
         Assert.Equal(HttpStatusCode.OK, detailResp.StatusCode);
         var detail = (await detailResp.Content.ReadFromJsonAsync<ApiResponse<AdminInventoryDetailResponseDto>>(JsonOpts))!.Data!;
         Assert.Equal("LOW_STOCK", detail.Status);
         Assert.Single(detail.RecentTransactions);
 
-        // Ledger & Low-stock alerts
+        // Kiểm tra sổ cái kho và cảnh báo sắp hết hàng
         var txnsResp = await staffClient.GetAsync("/nextgen/api/v1/admin/inventories/transactions?txnType=ADJUST");
         Assert.Equal(HttpStatusCode.OK, txnsResp.StatusCode);
         var txns = (await txnsResp.Content.ReadFromJsonAsync<ApiResponse<PageResponse<InventoryTransactionItemResponseDto>>>(JsonOpts))!.Data!;
@@ -231,11 +231,11 @@ public sealed class Phase3CommerceTests
         using var factory = new TechoraApiFactory();
         var adminClient = await CreateAuthenticatedClientAsync(factory, "admin.conc@techora.vn", "0966666666", UserRole.ADMIN);
 
-        // Only 1 unit in stock!
+        // Trong kho chỉ còn đúng 1 sản phẩm!
         var product = await SeedProductAsync(adminClient, "SKU-LAST-01", 25000000m, onHandQty: 1);
         var variantId = product.Variants[0].VariantId;
 
-        // 5 concurrent orders race for the last 1 unit
+        // 5 đơn đặt đồng thời cùng tranh mua 1 sản phẩm cuối cùng
         var tasks = Enumerable.Range(1, 5).Select(async idx =>
         {
             using var scope = factory.Services.CreateScope();
@@ -247,7 +247,7 @@ public sealed class Phase3CommerceTests
         Assert.Equal(1, results.Count(r => r));
         Assert.Equal(4, results.Count(r => !r));
 
-        // Verify inventory has OnHand=1, Reserved=1, Available=0 (no overselling)
+        // Kiểm tra kho còn OnHand=1, Reserved=1, Available=0 (không bị bán vượt tồn)
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<TechoraDbContext>();
@@ -259,10 +259,10 @@ public sealed class Phase3CommerceTests
             var winnerOrderId = db.StockReservations.Single(r => r.Status == ReservationStatus.RESERVED).OrderId;
             var svc = scope.ServiceProvider.GetRequiredService<IStockReservationService>();
 
-            // Idempotent repeat reserve returns true without double-reserving
+            // Gọi giữ hàng lặp lại với cùng đơn phải trả về true mà không giữ trùng
             Assert.True(await svc.ReserveStockForOrderAsync(winnerOrderId, [new StockOrderItem(variantId, 1)], 30));
 
-            // Release restores AvailableQty back to 1
+            // Nhả giữ hàng xong thì AvailableQty quay lại bằng 1
             Assert.True(await svc.ReleaseStockForOrderAsync(winnerOrderId, "Khách hủy đơn"));
         }
 
@@ -310,11 +310,11 @@ public sealed class Phase3CommerceTests
         var product = await SeedProductAsync(adminClient, "SKU-PROMO-01", 10000000m, onHandQty: 20);
         var variantId = product.Variants[0].VariantId;
 
-        // Staff must be forbidden from Admin-only Promotions & Vouchers management
+        // Staff không được phép truy cập phần quản lý Khuyến mãi & Voucher của Admin
         Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.GetAsync("/nextgen/api/v1/admin/promotions")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.GetAsync("/nextgen/api/v1/admin/vouchers")).StatusCode);
 
-        // 1. Create active promotion
+        // 1. Tạo chương trình khuyến mãi đang chạy
         var now = DateTime.UtcNow;
         var createPromo = await adminClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/promotions",
@@ -328,7 +328,7 @@ public sealed class Phase3CommerceTests
         Assert.Equal(HttpStatusCode.Created, createPromo.StatusCode);
         var promo = (await createPromo.Content.ReadFromJsonAsync<ApiResponse<CreatePromotionResponseDto>>(JsonOpts))!.Data!;
 
-        // Overlapping promotion on same product must be rejected (400)
+        // Tạo khuyến mãi trùng thời gian trên cùng sản phẩm phải bị từ chối (400)
         var overlapPromo = await adminClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/promotions",
             new CreatePromotionRequest(
@@ -340,13 +340,13 @@ public sealed class Phase3CommerceTests
                 [new PromotionVariantItemRequest(variantId, 7500000m)]));
         Assert.Equal(HttpStatusCode.BadRequest, overlapPromo.StatusCode);
 
-        // Public active promotions endpoint returns the campaign
+        // Endpoint public lấy khuyến mãi đang chạy phải trả về chiến dịch vừa tạo
         var activePromos = await (await publicClient.GetAsync("/nextgen/api/v1/promotions/active"))
             .Content.ReadFromJsonAsync<ApiResponse<List<ActivePromotionResponseDto>>>(JsonOpts);
         Assert.Single(activePromos!.Data!);
         Assert.Equal(8000000m, activePromos.Data![0].Variants[0].PromoPrice);
 
-        // Pause -> Delete promotion
+        // Tạm dừng -> Xóa khuyến mãi
         var pauseResp = await adminClient.PutAsJsonAsync(
             $"/nextgen/api/v1/admin/promotions/{promo.PromotionId}/status",
             new UpdatePromotionStatusRequest("PAUSED", "Tạm dừng kiểm tra"));
@@ -354,7 +354,7 @@ public sealed class Phase3CommerceTests
         var delPromo = await adminClient.DeleteAsync($"/nextgen/api/v1/admin/promotions/{promo.PromotionId}");
         Assert.Equal(HttpStatusCode.OK, delPromo.StatusCode);
 
-        // 2. Create PERCENT voucher with maxDiscount cap
+        // 2. Tạo voucher giảm theo % có giới hạn mức giảm tối đa
         var createVoucher = await adminClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/vouchers",
             new CreateVoucherRequest(
@@ -371,7 +371,7 @@ public sealed class Phase3CommerceTests
         Assert.Equal(HttpStatusCode.Created, createVoucher.StatusCode);
         var voucher = (await createVoucher.Content.ReadFromJsonAsync<ApiResponse<CreateVoucherResponseDto>>(JsonOpts))!.Data!;
 
-        // Duplicate voucher code -> 409 Conflict
+        // Trùng mã voucher -> 409 Conflict
         var dupVoucher = await adminClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/vouchers",
             new CreateVoucherRequest(
@@ -387,13 +387,13 @@ public sealed class Phase3CommerceTests
                 true));
         Assert.Equal(HttpStatusCode.Conflict, dupVoucher.StatusCode);
 
-        // Public valid vouchers list
+        // Danh sách voucher hợp lệ hiển thị cho khách
         var validVouchers = await (await publicClient.GetAsync("/nextgen/api/v1/vouchers/valid?minOrderValue=5000000"))
             .Content.ReadFromJsonAsync<ApiResponse<List<ValidVoucherResponseDto>>>(JsonOpts);
         Assert.Single(validVouchers!.Data!);
         Assert.Equal(100, validVouchers.Data![0].RemainingCount);
 
-        // Customer applies voucher: 10% of 10,000,000 = 1,000,000 capped at 500,000 -> final 9,500,000
+        // Khách áp voucher: 10% của 10,000,000 = 1,000,000 nhưng bị trần 500,000 -> còn 9,500,000
         var applyResp = await customerClient.PostAsJsonAsync(
             "/nextgen/api/v1/vouchers/apply",
             new ApplyVoucherRequest("TECHORA10", 10000000m));
@@ -402,13 +402,13 @@ public sealed class Phase3CommerceTests
         Assert.Equal(500000m, applied.DiscountAmount);
         Assert.Equal(9500000m, applied.FinalSubtotal);
 
-        // Below minOrderValue -> 400
+        // Đơn chưa đạt giá trị tối thiểu -> 400
         var lowOrderApply = await customerClient.PostAsJsonAsync(
             "/nextgen/api/v1/vouchers/apply",
             new ApplyVoucherRequest("TECHORA10", 1000000m));
         Assert.Equal(HttpStatusCode.BadRequest, lowOrderApply.StatusCode);
 
-        // Toggle inactive -> apply fails with 400
+        // Tắt voucher -> áp mã phải báo lỗi 400
         var toggleResp = await adminClient.PatchAsync($"/nextgen/api/v1/admin/vouchers/{voucher.VoucherId}/toggle", null);
         Assert.Equal(HttpStatusCode.OK, toggleResp.StatusCode);
         var toggled = (await toggleResp.Content.ReadFromJsonAsync<ApiResponse<ToggleVoucherResponseDto>>(JsonOpts))!.Data!;

@@ -17,7 +17,7 @@ public sealed class CartSyncRequest
 {
     public List<CartItemAddRequest>? GuestItems { get; set; }
 
-    // Supports legacy clients sending "items" instead of "guestItems".
+    // Giữ tương thích với client cũ còn gửi "items" thay vì "guestItems".
     [JsonPropertyName("items")]
     public List<CartItemAddRequest>? Items { get; set; }
 

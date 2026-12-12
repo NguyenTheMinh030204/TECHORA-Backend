@@ -3,7 +3,7 @@ using Techora.Shared.Contracts;
 
 namespace Techora.Modules.Ordering.Dtos;
 
-// ==================== PAYMENT ====================
+// DTO Thanh toán
 public sealed record CreatePaymentIntentRequest(
     [Required(ErrorMessage = "orderId không được để trống")]
     long? OrderId,
@@ -76,7 +76,7 @@ public sealed class AdminPaymentListResponseDto : PageResponse<AdminPaymentItemR
     public PaymentLedgerSummaryResponseDto Summary { get; init; } = new(0, 0, 0, 0, 0, 0, 0);
 }
 
-// ==================== SHIPMENT ====================
+// DTO Vận chuyển
 public sealed record ShipmentStatusUpdateRequest(
     [Required(ErrorMessage = "Trạng thái không được để trống")]
     string? Status,
@@ -150,7 +150,7 @@ public sealed record ShipmentFailDeliveryResponseDto(
     string FailReason,
     string UpdatedAt);
 
-// ==================== RETURN ====================
+// DTO Đổi trả & Hoàn tiền
 public sealed record ReturnItemRequest(long OrderItemId, int Quantity);
 
 public sealed record CreateReturnRequest(

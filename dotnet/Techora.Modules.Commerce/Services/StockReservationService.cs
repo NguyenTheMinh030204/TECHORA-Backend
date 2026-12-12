@@ -22,7 +22,7 @@ public interface IStockReservationService
 
 public sealed class StockReservationService : IStockReservationService
 {
-    // Serializes stock mutations when running against non-relational providers (e.g. EF Core InMemory in tests).
+    // Khóa tuần tự khi cập nhật tồn kho trên provider không hỗ trợ transaction thật (ví dụ EF Core InMemory lúc chạy test).
     private static readonly SemaphoreSlim InMemoryMutationLock = new(1, 1);
 
     private readonly TechoraDbContext _db;
@@ -169,7 +169,7 @@ public sealed class StockReservationService : IStockReservationService
     private async Task<bool> ReserveInternalAsync(
         long orderId, IReadOnlyList<StockOrderItem> items, int expireMinutes, bool isRelational, CancellationToken ct)
     {
-        // Idempotency guard: prevent double reservation for the same order.
+        // Chống giữ hàng 2 lần cho cùng một đơn nếu request bị gọi lặp.
         var alreadyReserved = await _db.StockReservations
             .AsNoTracking()
             .AnyAsync(r => r.OrderId == orderId
@@ -183,7 +183,7 @@ public sealed class StockReservationService : IStockReservationService
         var now = DateTime.UtcNow;
         DateTime? expiresAt = expireMinutes > 0 ? now.AddMinutes(expireMinutes) : null;
 
-        // Sort by VariantId ascending to acquire DB row locks in deterministic order and eliminate deadlocks.
+        // Sắp xếp theo VariantId tăng dần để khóa dòng DB theo thứ tự cố định, tránh deadlock.
         var sortedItems = items
             .GroupBy(i => i.VariantId)
             .Select(g => new StockOrderItem(g.Key, g.Sum(x => x.Quantity)))

@@ -68,7 +68,7 @@ public sealed class Phase1AuthAndUsersTests
         await factory.SeedUserAsync("customer@techora.vn", "0901234567", "Techora@123");
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
 
-        // 1. Login with valid credentials
+        // 1. Đăng nhập bằng tài khoản hợp lệ
         var loginResp = await client.PostAsJsonAsync("/nextgen/api/v1/auth/login-initiate",
             new LoginInitiateRequest("customer@techora.vn", "Techora@123"));
         Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
@@ -80,18 +80,18 @@ public sealed class Phase1AuthAndUsersTests
         var refreshCookie = cookies!.First(c => c.StartsWith("nextgen_refresh_token=", StringComparison.Ordinal));
         var rawRefreshToken = refreshCookie.Split(';', 2)[0]["nextgen_refresh_token=".Length..];
 
-        // 2. Call /auth/me with Bearer token
+        // 2. Gọi /auth/me kèm Bearer token
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", loginBody.Data.AccessToken);
         var meResp = await client.GetAsync("/nextgen/api/v1/auth/me");
         Assert.Equal(HttpStatusCode.OK, meResp.StatusCode);
 
-        // 3. Rotate refresh token
+        // 3. Xoay vòng refresh token
         var refreshResp = await client.PostAsJsonAsync("/nextgen/api/v1/auth/refresh-token", new RefreshTokenRequest(rawRefreshToken));
         Assert.Equal(HttpStatusCode.OK, refreshResp.StatusCode);
         var refreshBody = await refreshResp.Content.ReadFromJsonAsync<ApiResponse<RefreshTokenResponse>>(JsonOpts);
         Assert.NotNull(refreshBody?.Data?.AccessToken);
 
-        // 4. Logout blacklists current access token
+        // 4. Đăng xuất sẽ đưa access token hiện tại vào blacklist
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", refreshBody!.Data!.AccessToken);
         var logoutResp = await client.PostAsJsonAsync("/nextgen/api/v1/auth/logout", new RefreshTokenRequest(null));
         Assert.Equal(HttpStatusCode.OK, logoutResp.StatusCode);
@@ -99,7 +99,7 @@ public sealed class Phase1AuthAndUsersTests
         var meAfterLogout = await client.GetAsync("/nextgen/api/v1/auth/me");
         Assert.Equal(HttpStatusCode.Unauthorized, meAfterLogout.StatusCode);
 
-        // 5. Replaying already-rotated refresh token must fail with 401
+        // 5. Dùng lại refresh token đã xoay vòng phải bị chặn 401
         var replayResp = await client.PostAsJsonAsync("/nextgen/api/v1/auth/refresh-token", new RefreshTokenRequest(rawRefreshToken));
         Assert.Equal(HttpStatusCode.Unauthorized, replayResp.StatusCode);
     }
@@ -127,7 +127,7 @@ public sealed class Phase1AuthAndUsersTests
             new LoginInitiateRequest("bob@techora.vn", "Techora@123"))).Content.ReadFromJsonAsync<ApiResponse<LoginInitiateResponse>>(JsonOpts);
         bobClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bobLogin!.Data!.AccessToken);
 
-        // Bob must not be able to delete Alice's address
+        // Bob không được phép xóa địa chỉ của Alice
         var bobDeleteResp = await bobClient.DeleteAsync($"/nextgen/api/v1/users/addresses/{addressId}");
         Assert.Equal(HttpStatusCode.NotFound, bobDeleteResp.StatusCode);
     }
@@ -144,11 +144,11 @@ public sealed class Phase1AuthAndUsersTests
             new LoginInitiateRequest("user1@techora.vn", "Techora@123"))).Content.ReadFromJsonAsync<ApiResponse<LoginInitiateResponse>>(JsonOpts);
         custClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", custLogin!.Data!.AccessToken);
 
-        // Customer calling admin endpoint -> 403 Forbidden
+        // Customer gọi endpoint của admin -> 403 Forbidden
         var forbiddenResp = await custClient.GetAsync("/nextgen/api/v1/admin/users");
         Assert.Equal(HttpStatusCode.Forbidden, forbiddenResp.StatusCode);
 
-        // Admin locks customer -> customer's active JWT immediately fails with 401
+        // Admin khóa tài khoản customer -> JWT đang dùng của customer phải lỗi 401 ngay lập tức
         var adminClient = factory.CreateClient();
         var adminLogin = await (await adminClient.PostAsJsonAsync("/nextgen/api/v1/auth/login",
             new LoginInitiateRequest("admin@techora.vn", "Techora@123"))).Content.ReadFromJsonAsync<ApiResponse<LoginInitiateResponse>>(JsonOpts);

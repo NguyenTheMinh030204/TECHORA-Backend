@@ -87,7 +87,7 @@ public sealed class MinioStorageService : IStorageService
                     .WithObject(objectKey)
                     .WithExpiry(expirySeconds));
 
-                // Rewrite internal endpoint to public endpoint when accessed from browser
+                // Đổi endpoint nội bộ sang public endpoint để trình duyệt truy cập được ảnh
                 if (!string.IsNullOrWhiteSpace(_options.PublicEndpoint) &&
                     !_options.Endpoint.Equals(_options.PublicEndpoint, StringComparison.OrdinalIgnoreCase))
                 {

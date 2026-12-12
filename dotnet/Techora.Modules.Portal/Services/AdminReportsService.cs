@@ -273,7 +273,7 @@ public sealed class AdminReportsService : IAdminReportsService
         var periodCount = periodOrders.LongCount();
         var aov = periodCount > 0 ? Math.Round(periodRevenue / periodCount, 0, MidpointRounding.AwayFromZero) : 0m;
 
-        // Month-over-month growth %
+        // Tính % tăng trưởng so với tháng trước
         var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var prevMonthStart = currentMonthStart.AddMonths(-1);
         var curMonthRev = allOrders.Where(o => o.CreatedAt >= currentMonthStart).Sum(o => o.FinalAmount);
@@ -284,7 +284,7 @@ public sealed class AdminReportsService : IAdminReportsService
 
         var timeline = BuildTimeline(normalizedPeriod, periodOrders, now);
 
-        // Category & Brand breakdown for orders in window
+        // Phân tách doanh thu theo danh mục và thương hiệu trong khoảng thời gian chọn
         var periodOrderIds = periodOrders.Select(o => o.OrderId).ToList();
         var periodItems = periodOrderIds.Count == 0
             ? []
@@ -374,7 +374,7 @@ public sealed class AdminReportsService : IAdminReportsService
             return points;
         }
 
-        // DAY (last 30 days)
+        // Thống kê theo ngày (30 ngày gần nhất)
         var dayStart = now.Date.AddDays(-29);
         for (var i = 0; i < 30; i++)
         {

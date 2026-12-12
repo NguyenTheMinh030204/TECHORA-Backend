@@ -11,9 +11,7 @@ public interface IOutboxEventDispatcher
     Task DispatchAsync(string topic, string eventType, string aggregateId, string payload, CancellationToken ct);
 }
 
-/// <summary>
-/// Default in-process dispatcher that logs outbox events cleanly when Kafka is disabled.
-/// </summary>
+// Dispatcher mặc định chạy in-process để ghi log event outbox khi tắt Kafka.
 public sealed class InProcessOutboxEventDispatcher : IOutboxEventDispatcher
 {
     private readonly ILogger<InProcessOutboxEventDispatcher> _logger;

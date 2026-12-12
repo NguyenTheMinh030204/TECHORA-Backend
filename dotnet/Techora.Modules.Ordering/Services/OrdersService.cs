@@ -77,7 +77,7 @@ public sealed class OrdersService : IOrdersService
             throw AppException.BadRequest("Danh sách sản phẩm không được để trống", "INVALID_REQUEST");
         }
 
-        // Merge duplicate variant IDs in the request.
+        // Gộp các variant bị trùng trong request thành một dòng.
         var groupedItems = reqItems
             .GroupBy(i => i.VariantId!.Value)
             .Select(g => new StockOrderItem(g.Key, g.Sum(x => x.Quantity!.Value)))
@@ -157,7 +157,7 @@ public sealed class OrdersService : IOrdersService
             });
         }
 
-        // Validate and apply voucher if provided.
+        // Kiểm tra và áp dụng voucher nếu khách có nhập.
         long? voucherId = null;
         var voucherDiscount = 0m;
         VoucherEntity? voucherEntity = null;
@@ -205,7 +205,7 @@ public sealed class OrdersService : IOrdersService
         _db.Orders.Add(order);
         await _db.SaveChangesAsync(ct);
 
-        // Reserve stock atomically; if insufficient stock, remove uncommitted order and fail cleanly.
+        // Giữ hàng trong kho; nếu không đủ tồn thì xóa đơn tạm và báo lỗi.
         var reserved = await _stockReservation.ReserveStockForOrderAsync(
             order.OrderId, groupedItems, DefaultReservationMinutes, ct);
         if (!reserved)
@@ -248,7 +248,7 @@ public sealed class OrdersService : IOrdersService
             new { order.OrderId, order.OrderCode, order.UserId, order.FinalAmount, order.PaymentMethod },
             now);
 
-        // Clear purchased variants from user's cart if this was a normal cart checkout.
+        // Xóa các sản phẩm đã đặt khỏi giỏ hàng nếu đặt từ luồng giỏ hàng thường.
         if (!request.BuyNow)
         {
             var cart = await _db.Carts.FirstOrDefaultAsync(c => c.UserId == userId, ct);
@@ -371,7 +371,7 @@ public sealed class OrdersService : IOrdersService
             order.PaymentStatus = "CANCELLED";
         }
 
-        // Cancel any READY_TO_PICK shipment linked to this order.
+        // Hủy vận đơn đang chờ lấy hàng (READY_TO_PICK) gắn với đơn này nếu có.
         var openShipments = await _db.Shipments
             .Where(s => s.OrderId == order.OrderId && s.ShippingStatus == "READY_TO_PICK")
             .ToListAsync(ct);

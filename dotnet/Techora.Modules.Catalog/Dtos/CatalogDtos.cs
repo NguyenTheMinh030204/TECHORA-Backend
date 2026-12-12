@@ -3,9 +3,7 @@ using System.Text.Json;
 
 namespace Techora.Modules.Catalog.Dtos;
 
-// ============================================================================
-// STORAGE DTOs (1-to-1 parity with Frontend storageService.ts)
-// ============================================================================
+// DTO cho Storage (khớp cấu trúc với storageService.ts bên Frontend)
 
 public sealed record PresignedFileSpec(
     [Required] string FileName,
@@ -51,9 +49,7 @@ public sealed record StorageFileResponseDto(
     int? SortOrder,
     string Status);
 
-// ============================================================================
-// CATEGORY & BRAND DTOs
-// ============================================================================
+// DTO cho Danh mục & Thương hiệu
 
 public sealed record CategoryItemDto(
     long CategoryId,
@@ -97,9 +93,7 @@ public sealed record BrandPayloadRequest(
     bool? IsVisible,
     List<long>? CategoryIds);
 
-// ============================================================================
-// PRODUCT DTOs (Client & Admin)
-// ============================================================================
+// DTO cho Sản phẩm (Client & Admin)
 
 public sealed record ProductImageDto(long ImageId, string ImageUrl, bool IsPrimary, int SortOrder, string? ObjectKey);
 public sealed record ProductSpecItemDto(long SpecId, string SpecName, string Name, string SpecValue, string Value, int SortOrder);
@@ -211,9 +205,7 @@ public sealed record UpdateProductVariantRequest(
 
 public sealed record UpdateProductStatusRequest([Required] string Status);
 
-// ============================================================================
-// REVIEW DTOs
-// ============================================================================
+// DTO cho Đánh giá sản phẩm
 
 public sealed record ReviewItemDto(
     long ReviewId,

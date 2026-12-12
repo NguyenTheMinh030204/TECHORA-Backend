@@ -20,13 +20,13 @@ public sealed class Phase6ParityAndCutoverTests
 
         var client = factory.CreateClient();
 
-        // 1. Health check
+        // 1. Kiểm tra health check
         var healthResp = await client.GetAsync("/health");
         Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
         var healthJson = await healthResp.Content.ReadAsStringAsync();
         Assert.Contains("\"status\":\"UP\"", healthJson);
 
-        // 2. Login via normalized /api/v1/auth/login (not /nextgen/api/v1)
+        // 2. Đăng nhập qua route chuẩn /api/v1/auth/login (không dùng prefix cũ /nextgen/api/v1)
         var loginResp = await client.PostAsJsonAsync(
             "/api/v1/auth/login",
             new LoginInitiateRequest("cutover@techora.vn", "Techora@123"));
@@ -34,12 +34,12 @@ public sealed class Phase6ParityAndCutoverTests
         var loginBody = await loginResp.Content.ReadFromJsonAsync<ApiResponse<LoginInitiateResponse>>(JsonOpts);
         Assert.NotNull(loginBody?.Data?.AccessToken);
 
-        // Refresh cookie must be set with Path=/ so both /api/v1/auth and /nextgen/api/v1/auth receive it
+        // Refresh cookie phải đặt Path=/ để cả /api/v1/auth lẫn /nextgen/api/v1/auth đều nhận được
         Assert.True(loginResp.Headers.TryGetValues("Set-Cookie", out var cookies));
         var refreshCookie = cookies.First(c => c.StartsWith("nextgen_refresh_token=", StringComparison.Ordinal));
         Assert.Contains("path=/", refreshCookie, StringComparison.OrdinalIgnoreCase);
 
-        // 3. Verify /api/v1/auth/refresh-token works with the cookie
+        // 3. Kiểm tra /api/v1/auth/refresh-token hoạt động bình thường với cookie vừa nhận
         using var refreshReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh-token");
         refreshReq.Headers.Add("Cookie", refreshCookie.Split(';')[0]);
         refreshReq.Content = JsonContent.Create(new { });
@@ -118,11 +118,11 @@ public sealed class Phase6ParityAndCutoverTests
             .Content.ReadFromJsonAsync<ApiResponse<LoginInitiateResponse>>(JsonOpts);
         staffClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", staffLogin!.Data!.AccessToken);
 
-        // Unauthenticated -> 401
+        // Chưa đăng nhập -> 401
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonClient.GetAsync("/api/v1/cart")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonClient.GetAsync("/api/v1/admin/orders")).StatusCode);
 
-        // Customer on Staff/Admin endpoints -> 403
+        // Customer gọi vào endpoint của Staff/Admin -> 403
         string[] staffOrAdminPaths =
         [
             "/api/v1/admin/inventories",
@@ -138,7 +138,7 @@ public sealed class Phase6ParityAndCutoverTests
             Assert.Equal(HttpStatusCode.Forbidden, (await custClient.GetAsync(path)).StatusCode);
         }
 
-        // Staff on Admin-only endpoints -> 403
+        // Staff gọi vào endpoint chỉ dành cho Admin -> 403
         string[] adminOnlyPaths =
         [
             "/api/v1/admin/promotions",

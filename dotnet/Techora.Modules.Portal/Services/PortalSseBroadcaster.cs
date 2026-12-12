@@ -13,10 +13,7 @@ public sealed record PortalSseSubscription(
     public void Dispose() => Unsubscribe();
 }
 
-/// <summary>
-/// Thread-safe SSE pub/sub registry backed by bounded per-client Channels,
-/// emitting frames compatible with Frontend portalRealtime.ts.
-/// </summary>
+// Quản lý kênh pub/sub SSE cho từng client bằng Channel có giới hạn, xuất frame khớp với portalRealtime.ts bên Frontend.
 public interface IPortalSseBroadcaster
 {
     PortalSseSubscription Subscribe(long userId);

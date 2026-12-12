@@ -39,13 +39,13 @@ public sealed class Phase5PortalTests
         var customerClient = await CreateAuthenticatedClientAsync(factory, "cust.p5@techora.vn", "0982222222", UserRole.CUSTOMER);
         var publicClient = factory.CreateClient();
 
-        // 1. Public Banners
+        // 1. Lấy danh sách Banner public
         var bannersResp = await publicClient.GetAsync("/nextgen/api/v1/banners");
         Assert.Equal(HttpStatusCode.OK, bannersResp.StatusCode);
         var banners = (await bannersResp.Content.ReadFromJsonAsync<ApiResponse<List<BannerItemDto>>>(JsonOpts))!.Data!;
         Assert.Equal(2, banners.Count);
 
-        // 2. Staff creates & updates FAQ -> Public reads grouped FAQs
+        // 2. Nhân viên tạo & cập nhật FAQ -> Public đọc danh sách FAQ đã gom nhóm
         var createFaq = await staffClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/faqs",
             new FaqRequest("BẢO HÀNH", "Bảo hành bao lâu?", "12 tháng chính hãng tại TECHORA.", 1, true));
@@ -59,7 +59,7 @@ public sealed class Phase5PortalTests
 
         Assert.Equal(HttpStatusCode.OK, (await staffClient.DeleteAsync($"/nextgen/api/v1/admin/faqs/{faq.FaqId}")).StatusCode);
 
-        // 3. Customer submits Support Ticket -> Staff resolves -> Customer gets Notification
+        // 3. Khách gửi phiếu hỗ trợ -> Nhân viên xử lý -> Khách nhận được thông báo
         var createTicket = await customerClient.PostAsJsonAsync(
             "/nextgen/api/v1/support-tickets",
             new SupportTicketCreateRequest("Hỗ trợ xuất hóa đơn VAT", "Vui lòng xuất hóa đơn công ty giúp tôi", "HIGH"));
@@ -71,7 +71,7 @@ public sealed class Phase5PortalTests
             new SupportTicketResolveRequest("RESOLVED", "HIGH", "Đã gửi hóa đơn VAT qua email"));
         Assert.Equal(HttpStatusCode.OK, resolveResp.StatusCode);
 
-        // Customer unread notification count should be 1
+        // Số thông báo chưa đọc của khách phải bằng 1
         var unread = await (await customerClient.GetAsync("/nextgen/api/v1/notifications/unread-count"))
             .Content.ReadFromJsonAsync<ApiResponse<long?>>(JsonOpts);
         Assert.Equal(1, unread!.Data);
@@ -95,11 +95,11 @@ public sealed class Phase5PortalTests
         var staffClient = await CreateAuthenticatedClientAsync(factory, "staff.rp@techora.vn", "0984444444", UserRole.STAFF);
         var customerClient = await CreateAuthenticatedClientAsync(factory, "cust.rp@techora.vn", "0985555555", UserRole.CUSTOMER);
 
-        // Staff must be forbidden from Admin-only Reports & Audit Logs
+        // Staff không được phép truy cập Báo cáo và Audit Log của Admin
         Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.GetAsync("/nextgen/api/v1/admin/reports/revenue-analytics")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.GetAsync("/nextgen/api/v1/admin/audit-logs")).StatusCode);
 
-        // Seed 2 products: 1 sold (top-selling), 1 unsold with 10 stock (slow-moving CRITICAL)
+        // Tạo sẵn 2 sản phẩm: 1 cái bán được (bán chạy), 1 cái chưa bán được cái nào nhưng tồn 10 (tồn chậm CRITICAL)
         var cat = (await (await adminClient.PostAsJsonAsync(
             "/nextgen/api/v1/admin/categories",
             new CategoryPayloadRequest(null, "Laptop", "laptop-rp", null, true, null)))
@@ -121,7 +121,7 @@ public sealed class Phase5PortalTests
                 [], [], [new CreateProductVariantRequest("MBA-OLD-01", "Gray", 8, 256, null, null, 20000000m, 18000000m, 20000000m, 10, 2, null)])))
             .Content.ReadFromJsonAsync<ApiResponse<ProductDto>>(JsonOpts))!.Data!;
 
-        // Place & confirm an order for MacBook Pro M4 (qty 2 = 84,000,000)
+        // Đặt và xác nhận đơn MacBook Pro M4 (SL 2 = 84,000,000)
         var order = (await (await customerClient.PostAsJsonAsync(
             "/nextgen/api/v1/orders",
             new CreateOrderRequest("Khách VIP", "0985555555", "TP.HCM", "COD", BuyNow: true,
@@ -131,21 +131,21 @@ public sealed class Phase5PortalTests
         Assert.Equal(HttpStatusCode.OK, (await staffClient.PostAsJsonAsync(
             $"/nextgen/api/v1/admin/orders/{order.OrderId}/confirm", new ConfirmOrderRequest("GHN"))).StatusCode);
 
-        // 1. Top Selling
+        // 1. Sản phẩm bán chạy
         var topResp = await (await adminClient.GetAsync("/nextgen/api/v1/admin/reports/top-selling?metric=REVENUE&scope=VARIANT&limit=10"))
             .Content.ReadFromJsonAsync<ApiResponse<List<TopSellingItemResponseDto>>>(JsonOpts);
         Assert.Single(topResp!.Data!);
         Assert.Equal("MBP-M4-01", topResp.Data![0].Sku);
         Assert.Equal(84000000m, topResp.Data![0].TotalRevenue);
 
-        // 2. Slow Moving (pSlow has 0 units sold, 10 onHand -> CRITICAL)
+        // 2. Hàng bán chậm (pSlow bán 0, tồn 10 -> CRITICAL)
         var slowResp = await (await adminClient.GetAsync("/nextgen/api/v1/admin/reports/slow-moving?severity=CRITICAL"))
             .Content.ReadFromJsonAsync<ApiResponse<SlowMovingReportResponseDto>>(JsonOpts);
         Assert.Single(slowResp!.Data!.Items);
         Assert.Equal("MBA-OLD-01", slowResp.Data.Items[0].Sku);
         Assert.Equal(180000000m, slowResp.Data.TotalSlowCapital);
 
-        // 3. Revenue Analytics (DAY)
+        // 3. Thống kê doanh thu theo ngày (DAY)
         var revResp = await (await adminClient.GetAsync("/nextgen/api/v1/admin/reports/revenue-analytics?period=DAY"))
             .Content.ReadFromJsonAsync<ApiResponse<RevenueAnalyticsResponseDto>>(JsonOpts);
         Assert.Equal(84000000m, revResp!.Data!.TotalRevenue);
@@ -153,7 +153,7 @@ public sealed class Phase5PortalTests
         Assert.Single(revResp.Data.ByCategory);
         Assert.Single(revResp.Data.ByBrand);
 
-        // 4. Audit Logs accessible by Admin
+        // 4. Admin truy cập được Audit Log
         var auditResp = await adminClient.GetAsync("/nextgen/api/v1/admin/audit-logs?page=1&size=20");
         Assert.Equal(HttpStatusCode.OK, auditResp.StatusCode);
     }
@@ -165,11 +165,11 @@ public sealed class Phase5PortalTests
         var staffClient = await CreateAuthenticatedClientAsync(factory, "staff.sse@techora.vn", "0986666666", UserRole.STAFF);
         var customerClient = await CreateAuthenticatedClientAsync(factory, "cust.sse@techora.vn", "0987777777", UserRole.CUSTOMER);
 
-        // Customer must be forbidden
+        // Customer phải bị chặn 403
         var custResp = await customerClient.GetAsync("/nextgen/api/v1/admin/events/stream");
         Assert.Equal(HttpStatusCode.Forbidden, custResp.StatusCode);
 
-        // Staff connects to SSE stream
+        // Nhân viên kết nối vào luồng SSE
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var req = new HttpRequestMessage(HttpMethod.Get, "/nextgen/api/v1/admin/events/stream");
         using var resp = await staffClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
@@ -180,7 +180,7 @@ public sealed class Phase5PortalTests
         await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        // Broadcast an event while subscribed
+        // Phát sự kiện realtime khi đang có client lắng nghe
         var broadcaster = factory.Services.GetRequiredService<IPortalSseBroadcaster>();
         broadcaster.Broadcast("ORDERS", "CREATED", "ORD-TEST-01", "Có đơn hàng mới");
 

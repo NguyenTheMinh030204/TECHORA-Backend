@@ -328,7 +328,7 @@ public sealed class SupportTicketService : ISupportTicketService
         }
         entity.UpdatedAt = now;
 
-        // Notify the ticket owner that staff responded.
+        // Gửi thông báo cho khách biết nhân viên đã phản hồi phiếu hỗ trợ.
         _db.Notifications.Add(new NotificationEntity
         {
             UserId = entity.UserId,

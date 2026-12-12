@@ -67,7 +67,7 @@ public sealed class AdminRealtimeController : ControllerBase
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Normal client disconnect.
+            // Client chủ động ngắt kết nối SSE.
         }
     }
 }
