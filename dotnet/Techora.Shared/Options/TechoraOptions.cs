@@ -18,6 +18,7 @@ public sealed class AuthOptions
     public int OtpTtlSeconds { get; set; } = 120;
     public int OtpCooldownSeconds { get; set; } = 60;
     public int OtpMaxAttempts { get; set; } = 5;
+    public string GoogleClientId { get; set; } = string.Empty;
 }
 
 public sealed class MailOptions
