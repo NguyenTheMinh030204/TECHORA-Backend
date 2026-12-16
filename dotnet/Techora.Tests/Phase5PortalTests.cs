@@ -197,4 +197,77 @@ public sealed class Phase5PortalTests
         Assert.Contains("event: portal-update", output);
         Assert.Contains("ORD-TEST-01", output);
     }
+
+    [Fact]
+    public async Task LiveChat_Workflow_And_Authorization_Work()
+    {
+        using var factory = new TechoraApiFactory();
+        var staffClient = await CreateAuthenticatedClientAsync(factory, "staff.chat@techora.vn", "0983333331", UserRole.STAFF);
+        var adminClient = await CreateAuthenticatedClientAsync(factory, "admin.chat@techora.vn", "0983333334", UserRole.ADMIN);
+        var cust1Client = await CreateAuthenticatedClientAsync(factory, "cust1.chat@techora.vn", "0983333332", UserRole.CUSTOMER);
+        var cust2Client = await CreateAuthenticatedClientAsync(factory, "cust2.chat@techora.vn", "0983333333", UserRole.CUSTOMER);
+
+        // 0. Admin & Staff không tự tạo hội thoại khách hàng; Admin cũng không được vào Live Chat nhân viên
+        Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.GetAsync("/api/v1/chat/my-conversation")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await adminClient.GetAsync("/api/v1/chat/my-conversation")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await adminClient.GetAsync("/api/v1/admin/chat/conversations")).StatusCode);
+
+        // 1. Khách 1 khởi tạo hội thoại
+        var convResp = await cust1Client.GetAsync("/api/v1/chat/my-conversation");
+        Assert.Equal(HttpStatusCode.OK, convResp.StatusCode);
+        var conv = (await convResp.Content.ReadFromJsonAsync<ApiResponse<ChatConversationDto>>(JsonOpts))!.Data!;
+        Assert.Equal("OPEN", conv.Status);
+
+        // 2. Khách 1 gửi tin nhắn đầu tiên
+        var sendResp = await cust1Client.PostAsJsonAsync(
+            $"/api/v1/chat/conversations/{conv.ConversationId}/messages",
+            new ChatSendMessageRequest("Máy này có hỗ trợ trả góp 0% không ạ?", "TEXT", null));
+        Assert.Equal(HttpStatusCode.OK, sendResp.StatusCode);
+
+        // 3. Kiểm tra chống IDOR và phân quyền
+        var idorReadResp = await cust2Client.GetAsync($"/api/v1/chat/conversations/{conv.ConversationId}/messages");
+        Assert.Equal(HttpStatusCode.Forbidden, idorReadResp.StatusCode);
+
+        var idorSendResp = await cust2Client.PostAsJsonAsync(
+            $"/api/v1/chat/conversations/{conv.ConversationId}/messages",
+            new ChatSendMessageRequest("Đọc trộm", "TEXT", null));
+        Assert.Equal(HttpStatusCode.Forbidden, idorSendResp.StatusCode);
+
+        var custAdminResp = await cust1Client.GetAsync("/api/v1/admin/chat/conversations");
+        Assert.Equal(HttpStatusCode.Forbidden, custAdminResp.StatusCode);
+
+        // 4. Nhân viên xem danh sách, hồ sơ khách, tiếp nhận và phản hồi
+        var staffList = await (await staffClient.GetAsync("/api/v1/admin/chat/conversations?status=OPEN"))
+            .Content.ReadFromJsonAsync<ApiResponse<AdminChatConversationListResponseDto>>(JsonOpts);
+        Assert.Single(staffList!.Data!.Content);
+        Assert.Equal(1, staffList.Data.TotalUnreadForStaff);
+
+        var ctxResp = await staffClient.GetAsync($"/api/v1/admin/chat/conversations/{conv.ConversationId}/context");
+        Assert.Equal(HttpStatusCode.OK, ctxResp.StatusCode);
+
+        var claimResp = await staffClient.PostAsync($"/api/v1/admin/chat/conversations/{conv.ConversationId}/claim", null);
+        Assert.Equal(HttpStatusCode.OK, claimResp.StatusCode);
+        var claimed = (await claimResp.Content.ReadFromJsonAsync<ApiResponse<ChatConversationDto>>(JsonOpts))!.Data!;
+        Assert.Equal("ASSIGNED", claimed.Status);
+
+        var replyResp = await staffClient.PostAsJsonAsync(
+            $"/api/v1/chat/conversations/{conv.ConversationId}/messages",
+            new ChatSendMessageRequest("Dạ có hỗ trợ trả góp 0% qua thẻ tín dụng ạ.", "TEXT", null));
+        Assert.Equal(HttpStatusCode.OK, replyResp.StatusCode);
+
+        // 5. Nhân viên đóng phiên, khách nhắn lại sẽ tự mở lại
+        var closeResp = await staffClient.PostAsync($"/api/v1/admin/chat/conversations/{conv.ConversationId}/close", null);
+        Assert.Equal(HttpStatusCode.OK, closeResp.StatusCode);
+
+        await cust1Client.PostAsync($"/api/v1/chat/conversations/{conv.ConversationId}/read", null);
+        var reopenSend = await cust1Client.PostAsJsonAsync(
+            $"/api/v1/chat/conversations/{conv.ConversationId}/messages",
+            new ChatSendMessageRequest("Mình hỏi thêm về bảo hành nhé", "TEXT", null));
+        Assert.Equal(HttpStatusCode.OK, reopenSend.StatusCode);
+
+        var history = await (await cust1Client.GetAsync($"/api/v1/chat/conversations/{conv.ConversationId}/messages"))
+            .Content.ReadFromJsonAsync<ApiResponse<ChatMessagesPageDto>>(JsonOpts);
+        Assert.Equal("ASSIGNED", history!.Data!.Conversation.Status);
+        Assert.True(history.Data.Messages.Count >= 5);
+    }
 }

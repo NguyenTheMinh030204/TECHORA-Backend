@@ -185,3 +185,66 @@ public sealed record PortalRealtimeEventDto(
     string? ReferenceCode,
     string? Message,
     string Timestamp);
+
+// DTO Live Chat CSKH
+public sealed record ChatConversationDto(
+    long ConversationId,
+    long CustomerId,
+    string CustomerName,
+    string? CustomerEmail,
+    string? CustomerPhone,
+    long? AssignedStaffId,
+    string? AssignedStaffName,
+    string Status,
+    string? LastMessagePreview,
+    DateTime LastMessageAt,
+    int CustomerUnreadCount,
+    int StaffUnreadCount,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
+
+public sealed record ChatMessageDto(
+    long MessageId,
+    long ConversationId,
+    long? SenderId,
+    string SenderName,
+    string SenderRole,
+    string MessageType,
+    string Content,
+    string? MetadataJson,
+    bool IsRead,
+    DateTime CreatedAt);
+
+public sealed record ChatMessagesPageDto(
+    ChatConversationDto Conversation,
+    List<ChatMessageDto> Messages,
+    bool HasMore);
+
+public sealed record ChatSendMessageRequest(
+    [Required(ErrorMessage = "Nội dung tin nhắn không được để trống")]
+    [MaxLength(4000, ErrorMessage = "Tin nhắn tối đa 4000 ký tự")]
+    string Content,
+    string MessageType = "TEXT",
+    string? MetadataJson = null);
+
+public sealed class AdminChatConversationListResponseDto : PageResponse<ChatConversationDto>
+{
+    public Dictionary<string, long> StatusCounts { get; init; } = [];
+    public long TotalUnreadForStaff { get; init; }
+}
+
+public sealed record ChatCustomerOrderSummaryDto(
+    long OrderId,
+    string OrderCode,
+    string Status,
+    string PaymentStatus,
+    decimal FinalAmount,
+    DateTime CreatedAt);
+
+public sealed record ChatCustomerContextDto(
+    long UserId,
+    string FullName,
+    string Email,
+    string? Phone,
+    DateTime JoinedAt,
+    List<ChatCustomerOrderSummaryDto> RecentOrders);

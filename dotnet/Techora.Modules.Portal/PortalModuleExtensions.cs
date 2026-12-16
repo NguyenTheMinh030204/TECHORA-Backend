@@ -10,6 +10,7 @@ public static class PortalModuleExtensions
         services.AddScoped<IFaqService, FaqService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ISupportTicketService, SupportTicketService>();
+        services.AddScoped<IChatService, ChatService>();
         services.AddScoped<IAdminAuditLogService, AdminAuditLogService>();
         services.AddScoped<IAdminReportsService, AdminReportsService>();
         services.AddSingleton<IPortalSseBroadcaster, PortalSseBroadcaster>();

@@ -43,3 +43,38 @@ public sealed class SupportTicketEntity
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+public sealed class ChatConversationEntity
+{
+    public long ConversationId { get; set; }
+    public long CustomerId { get; set; }
+    public UserEntity Customer { get; set; } = null!;
+    public long? AssignedStaffId { get; set; }
+    public UserEntity? AssignedStaff { get; set; }
+
+    public string Status { get; set; } = "OPEN"; // OPEN | ASSIGNED | CLOSED
+    public string? LastMessagePreview { get; set; }
+    public DateTime LastMessageAt { get; set; } = DateTime.UtcNow;
+    public int CustomerUnreadCount { get; set; }
+    public int StaffUnreadCount { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    public ICollection<ChatMessageEntity> Messages { get; set; } = new List<ChatMessageEntity>();
+}
+
+public sealed class ChatMessageEntity
+{
+    public long MessageId { get; set; }
+    public long ConversationId { get; set; }
+    public ChatConversationEntity Conversation { get; set; } = null!;
+    public long? SenderId { get; set; }
+    public UserEntity? Sender { get; set; }
+
+    public string SenderRole { get; set; } = "CUSTOMER"; // CUSTOMER | STAFF | ADMIN | SYSTEM
+    public string MessageType { get; set; } = "TEXT"; // TEXT | IMAGE | PRODUCT_CARD | ORDER_CARD
+    public string Content { get; set; } = string.Empty;
+    public string? MetadataJson { get; set; }
+    public bool IsRead { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

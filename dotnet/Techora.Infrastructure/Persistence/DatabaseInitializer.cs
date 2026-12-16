@@ -41,6 +41,11 @@ public static class DatabaseInitializer
             }
         }
 
+        if (db.Database.IsRelational())
+        {
+            await EnsureLiveChatTablesAsync(db, ct);
+        }
+
         if (!await db.Users.AnyAsync(ct))
         {
             var now = DateTime.UtcNow;
@@ -83,5 +88,43 @@ public static class DatabaseInitializer
             await db.SaveChangesAsync(ct);
             logger.LogInformation("Seeded initial TECHORA bootstrap accounts (admin/staff/customer @techora.vn).");
         }
+    }
+
+    private static async Task EnsureLiveChatTablesAsync(TechoraDbContext db, CancellationToken ct)
+    {
+        // EnsureCreatedAsync does not add new tables to an already-populated MySQL schema.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS chat_conversations (
+                conversation_id BIGINT NOT NULL AUTO_INCREMENT,
+                customer_id BIGINT NOT NULL,
+                assigned_staff_id BIGINT NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'OPEN',
+                last_message_preview VARCHAR(500) NULL,
+                last_message_at DATETIME(6) NOT NULL,
+                customer_unread_count INT NOT NULL DEFAULT 0,
+                staff_unread_count INT NOT NULL DEFAULT 0,
+                created_at DATETIME(6) NOT NULL,
+                updated_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (conversation_id),
+                INDEX idx_chat_conv_customer (customer_id),
+                INDEX idx_chat_conv_status_last (status, last_message_at)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
+
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                message_id BIGINT NOT NULL AUTO_INCREMENT,
+                conversation_id BIGINT NOT NULL,
+                sender_id BIGINT NULL,
+                sender_role VARCHAR(32) NOT NULL,
+                message_type VARCHAR(32) NOT NULL DEFAULT 'TEXT',
+                content LONGTEXT NOT NULL,
+                metadata_json LONGTEXT NULL,
+                is_read TINYINT(1) NOT NULL DEFAULT 0,
+                created_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (message_id),
+                INDEX idx_chat_msg_conv_created (conversation_id, created_at)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
     }
 }

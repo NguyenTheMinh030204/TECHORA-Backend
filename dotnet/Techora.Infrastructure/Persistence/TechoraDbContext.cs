@@ -42,6 +42,8 @@ public sealed class TechoraDbContext : DbContext
     public DbSet<FaqEntity> Faqs => Set<FaqEntity>();
     public DbSet<NotificationEntity> Notifications => Set<NotificationEntity>();
     public DbSet<SupportTicketEntity> SupportTickets => Set<SupportTicketEntity>();
+    public DbSet<ChatConversationEntity> ChatConversations => Set<ChatConversationEntity>();
+    public DbSet<ChatMessageEntity> ChatMessages => Set<ChatMessageEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -600,6 +602,44 @@ public sealed class TechoraDbContext : DbContext
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.HandledBy).WithMany().HasForeignKey(x => x.HandledByUserId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<ChatConversationEntity>(e =>
+        {
+            e.ToTable("chat_conversations");
+            e.HasKey(x => x.ConversationId);
+            e.Property(x => x.ConversationId).HasColumnName("conversation_id").ValueGeneratedOnAdd();
+            e.Property(x => x.CustomerId).HasColumnName("customer_id");
+            e.Property(x => x.AssignedStaffId).HasColumnName("assigned_staff_id");
+            e.Property(x => x.Status).HasColumnName("status").HasMaxLength(32).HasDefaultValue("OPEN").IsRequired();
+            e.Property(x => x.LastMessagePreview).HasColumnName("last_message_preview").HasMaxLength(500);
+            e.Property(x => x.LastMessageAt).HasColumnName("last_message_at");
+            e.Property(x => x.CustomerUnreadCount).HasColumnName("customer_unread_count").HasDefaultValue(0);
+            e.Property(x => x.StaffUnreadCount).HasColumnName("staff_unread_count").HasDefaultValue(0);
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+            e.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.AssignedStaff).WithMany().HasForeignKey(x => x.AssignedStaffId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => x.CustomerId).HasDatabaseName("idx_chat_conv_customer");
+            e.HasIndex(x => new { x.Status, x.LastMessageAt }).HasDatabaseName("idx_chat_conv_status_last");
+        });
+
+        modelBuilder.Entity<ChatMessageEntity>(e =>
+        {
+            e.ToTable("chat_messages");
+            e.HasKey(x => x.MessageId);
+            e.Property(x => x.MessageId).HasColumnName("message_id").ValueGeneratedOnAdd();
+            e.Property(x => x.ConversationId).HasColumnName("conversation_id");
+            e.Property(x => x.SenderId).HasColumnName("sender_id");
+            e.Property(x => x.SenderRole).HasColumnName("sender_role").HasMaxLength(32).IsRequired();
+            e.Property(x => x.MessageType).HasColumnName("message_type").HasMaxLength(32).HasDefaultValue("TEXT").IsRequired();
+            e.Property(x => x.Content).HasColumnName("content").IsRequired();
+            e.Property(x => x.MetadataJson).HasColumnName("metadata_json");
+            e.Property(x => x.IsRead).HasColumnName("is_read").HasDefaultValue(false);
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.HasOne(x => x.Conversation).WithMany(c => c.Messages).HasForeignKey(x => x.ConversationId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Sender).WithMany().HasForeignKey(x => x.SenderId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => new { x.ConversationId, x.CreatedAt }).HasDatabaseName("idx_chat_msg_conv_created");
         });
     }
 
