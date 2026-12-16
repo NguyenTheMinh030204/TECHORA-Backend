@@ -15,6 +15,7 @@ using Techora.Modules.Catalog;
 using Techora.Modules.Commerce;
 using Techora.Modules.Ordering;
 using Techora.Modules.Portal;
+using Techora.Modules.Portal.Hubs;
 using Techora.Modules.User;
 using Techora.Modules.User.Services;
 using Techora.Shared.Contracts;
@@ -41,6 +42,32 @@ foreach (var key in new[]
         "0" or "no" or "off" => "false",
         _ => raw
     };
+}
+
+// Khi chạy local bằng `dotnet run`, tự nạp thông tin kết nối MinIO từ file .env của Docker Compose nếu có.
+if (builder.Environment.IsDevelopment())
+{
+    var envCandidates = new[]
+    {
+        Path.Combine(Directory.GetCurrentDirectory(), ".env"),
+        Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".env")),
+        Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "..", ".env"))
+    };
+    var envPath = envCandidates.FirstOrDefault(File.Exists);
+    if (envPath is not null)
+    {
+        foreach (var line in File.ReadAllLines(envPath))
+        {
+            var trimmed = line.Trim();
+            if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith('#')) continue;
+            var sep = trimmed.IndexOf('=');
+            if (sep <= 0) continue;
+            var k = trimmed[..sep].Trim();
+            var v = trimmed[(sep + 1)..].Trim().Trim('"');
+            if (k == "MINIO_ACCESS_KEY" && !string.IsNullOrEmpty(v)) builder.Configuration["Minio:AccessKey"] = v;
+            else if (k == "MINIO_SECRET_KEY" && !string.IsNullOrEmpty(v)) builder.Configuration["Minio:SecretKey"] = v;
+        }
+    }
 }
 
 // Bind các cấu hình Options
@@ -108,6 +135,7 @@ builder.Services.AddControllers()
     });
 
 builder.Services.AddOpenApi();
+builder.Services.AddSignalR();
 
 // Cấu hình CORS khớp với origin của Frontend (bật credentials để gửi kèm HttpOnly refresh cookie)
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
@@ -151,6 +179,17 @@ builder.Services
 
         opt.Events = new JwtBearerEvents
         {
+            OnMessageReceived = ctx =>
+            {
+                // SignalR WebSocket handshake sends the JWT access_token via query string.
+                var accessToken = ctx.Request.Query["access_token"];
+                var path = ctx.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+                {
+                    ctx.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            },
             OnTokenValidated = async ctx =>
             {
                 var tokenType = ctx.Principal?.FindFirst(SecurityConstants.ClaimTokenType)?.Value;
@@ -224,6 +263,7 @@ app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(ApiResponse<object>.Ok("TECHORA .NET API is healthy", new { status = "UP" })));
 app.MapControllers();
+app.MapHub<ChatHub>("/hubs/chat");
 
 await DatabaseInitializer.InitializeAsync(app.Services, app.Environment);
 

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Minio;
@@ -13,6 +14,7 @@ public interface IStorageService
 {
     Task<List<StoragePresignedUploadItemDto>> CreatePresignedUrlsAsync(CreatePresignedUrlsRequest request, CancellationToken ct = default);
     Task<StorageFileResponseDto> ConfirmUploadAsync(ConfirmUploadRequest request, CancellationToken ct = default);
+    Task<StorageFileResponseDto> UploadDirectAsync(string storageType, IFormFile file, CancellationToken ct = default);
     Task DeleteObjectIfExistsAsync(string bucket, string objectKey, CancellationToken ct = default);
 }
 
@@ -27,6 +29,7 @@ public sealed class MinioStorageService : IStorageService
     private readonly ICacheStore _cache;
     private readonly ILogger<MinioStorageService> _logger;
     private readonly IMinioClient _minioClient;
+    private readonly IMinioClient _presignClient;
 
     private sealed record UploadSessionRecord(
         string UploadId,
@@ -47,6 +50,15 @@ public sealed class MinioStorageService : IStorageService
             .WithEndpoint(uri.Host, uri.Port)
             .WithCredentials(_options.AccessKey, _options.SecretKey)
             .WithSSL(uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            .Build();
+
+        // Sign presigned URLs against PublicEndpoint so the browser's Host header matches X-Amz-SignedHeaders=host.
+        var publicRaw = string.IsNullOrWhiteSpace(_options.PublicEndpoint) ? _options.Endpoint : _options.PublicEndpoint;
+        var publicUri = new Uri(publicRaw);
+        _presignClient = new MinioClient()
+            .WithEndpoint(publicUri.Host, publicUri.Port)
+            .WithCredentials(_options.AccessKey, _options.SecretKey)
+            .WithSSL(publicUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
             .Build();
     }
 
@@ -82,17 +94,10 @@ public sealed class MinioStorageService : IStorageService
             string uploadUrl;
             try
             {
-                uploadUrl = await _minioClient.PresignedPutObjectAsync(new PresignedPutObjectArgs()
+                uploadUrl = await _presignClient.PresignedPutObjectAsync(new PresignedPutObjectArgs()
                     .WithBucket(bucket)
                     .WithObject(objectKey)
                     .WithExpiry(expirySeconds));
-
-                // Đổi endpoint nội bộ sang public endpoint để trình duyệt truy cập được ảnh
-                if (!string.IsNullOrWhiteSpace(_options.PublicEndpoint) &&
-                    !_options.Endpoint.Equals(_options.PublicEndpoint, StringComparison.OrdinalIgnoreCase))
-                {
-                    uploadUrl = uploadUrl.Replace(_options.Endpoint.TrimEnd('/'), _options.PublicEndpoint.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
-                }
             }
             catch (Exception ex)
             {
@@ -146,6 +151,71 @@ public sealed class MinioStorageService : IStorageService
             session.FileSize,
             request.IsPrimary,
             request.SortOrder,
+            "CONFIRMED");
+    }
+
+    public async Task<StorageFileResponseDto> UploadDirectAsync(string storageType, IFormFile file, CancellationToken ct = default)
+    {
+        if (file is null || file.Length <= 0)
+        {
+            throw AppException.BadRequest("Tệp hình ảnh không hợp lệ.");
+        }
+        if (file.Length > _options.MaxFileSizeBytes)
+        {
+            throw AppException.BadRequest($"Dung lượng tệp {file.FileName} vượt quá giới hạn cho phép.");
+        }
+
+        var mime = NormalizeMimeType(string.IsNullOrWhiteSpace(file.ContentType) ? "image/png" : file.ContentType);
+        if (!AllowedMimeTypes.Contains(mime))
+        {
+            throw AppException.BadRequest($"Định dạng ảnh không được hỗ trợ: {file.ContentType}");
+        }
+
+        var bucket = ResolveBucket(string.IsNullOrWhiteSpace(storageType) ? "REVIEWS" : storageType);
+        var uploadId = Guid.NewGuid().ToString("N");
+        var safeFileName = Path.GetFileName(file.FileName).Replace(' ', '-');
+        var prefix = string.IsNullOrWhiteSpace(storageType) ? "reviews" : storageType.Trim().ToLowerInvariant();
+        var objectKey = $"{prefix}/{DateTime.UtcNow:yyyy/MM}/{uploadId}-{safeFileName}";
+
+        await using var rawStream = file.OpenReadStream();
+        await using var buffer = new MemoryStream();
+        await rawStream.CopyToAsync(buffer, ct);
+        buffer.Position = 0;
+
+        try
+        {
+            var exists = await _minioClient.BucketExistsAsync(new BucketExistsArgs().WithBucket(bucket), ct);
+            if (!exists)
+            {
+                await _minioClient.MakeBucketAsync(new MakeBucketArgs().WithBucket(bucket), ct);
+            }
+
+            await _minioClient.PutObjectAsync(new PutObjectArgs()
+                .WithBucket(bucket)
+                .WithObject(objectKey)
+                .WithStreamData(buffer)
+                .WithObjectSize(buffer.Length)
+                .WithContentType(mime), ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "MinIO UploadDirect failed for bucket {Bucket}, object {ObjectKey}", bucket, objectKey);
+            throw AppException.BadRequest($"Lỗi lưu trữ ảnh MinIO: {ex.Message}", "STORAGE_UPLOAD_FAILED");
+        }
+
+        var publicUrl = $"{_options.PublicEndpoint.TrimEnd('/')}/{bucket}/{objectKey}";
+        return new StorageFileResponseDto(
+            uploadId,
+            publicUrl,
+            publicUrl,
+            publicUrl,
+            bucket,
+            objectKey,
+            file.FileName,
+            mime,
+            file.Length,
+            false,
+            0,
             "CONFIRMED");
     }
 

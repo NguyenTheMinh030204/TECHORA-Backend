@@ -57,7 +57,7 @@ public sealed class MinioOptions
     public string AvatarsBucket { get; set; } = "avatars";
     public bool PublicRead { get; set; } = true;
     public int PresignedUploadExpiryMinutes { get; set; } = 15;
-    public long MaxFileSizeBytes { get; set; } = 5 * 1024 * 1024;
+    public long MaxFileSizeBytes { get; set; } = 10 * 1024 * 1024;
 }
 
 public sealed class InventoryResilienceOptions
