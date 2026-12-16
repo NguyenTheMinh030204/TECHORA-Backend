@@ -44,6 +44,10 @@ public sealed partial class CategoryService : ICategoryService
                     var ownSchema = ParseJson(c.VariantSchemaJson);
                     var effectiveSchema = ownSchema ?? inheritedSchema;
                     var parentName = c.ParentId.HasValue && byId.TryGetValue(c.ParentId.Value, out var p) ? p.Name : null;
+                    var children = BuildChildren(c.CategoryId, effectiveSchema);
+                    var totalProductCount = productCounts.GetValueOrDefault(c.CategoryId, 0)
+                        + children.Sum(child => child.ProductCount);
+
                     return new CategoryItemDto(
                         c.CategoryId,
                         c.ParentId,
@@ -52,10 +56,10 @@ public sealed partial class CategoryService : ICategoryService
                         c.Slug,
                         c.Description ?? string.Empty,
                         c.IsVisible,
-                        productCounts.GetValueOrDefault(c.CategoryId, 0),
+                        totalProductCount,
                         ownSchema,
                         effectiveSchema,
-                        BuildChildren(c.CategoryId, effectiveSchema),
+                        children,
                         c.CreatedAt.ToString("O"),
                         c.UpdatedAt.ToString("O"));
                 })
