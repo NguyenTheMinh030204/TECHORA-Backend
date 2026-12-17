@@ -122,4 +122,47 @@ public sealed class Phase2CatalogTests
         var confirmed = (await confirmResp.Content.ReadFromJsonAsync<ApiResponse<StorageFileResponseDto>>(JsonOpts))!.Data!;
         Assert.Equal("CONFIRMED", confirmed.Status);
     }
+
+    [Fact]
+    public async Task ProductSearch_Supports_Tokens_AccentInsensitive_Sku_And_Relevance()
+    {
+        using var factory = new TechoraApiFactory();
+        var adminClient = await CreateAuthenticatedClientAsync(factory, "admin.search@techora.vn", "0955555551", UserRole.ADMIN);
+        var publicClient = factory.CreateClient();
+
+        var catResp = await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/categories",
+            new CategoryPayloadRequest(null, "Điện thoại", "dien-thoai-search", "Smartphone", true, null));
+        var cat = (await catResp.Content.ReadFromJsonAsync<ApiResponse<CategoryItemDto>>(JsonOpts))!.Data!;
+
+        var brandResp = await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/brands",
+            new BrandPayloadRequest("Apple", "apple-search", null, null, null, true, [cat.CategoryId]));
+        var brand = (await brandResp.Content.ReadFromJsonAsync<ApiResponse<BrandItemDto>>(JsonOpts))!.Data!;
+
+        // Sản phẩm 1: khớp một phần ("Apple" + "15" qua ốp lưng)
+        await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/products", new CreateAdminProductRequest(
+            cat.CategoryId, brand.BrandId, "Ốp lưng MagSafe cho 15 Series", null, null, "ACTIVE",
+            null, null, [new CreateProductVariantRequest("CASE-IP15-CLR", "Trong suốt", null, null, null, null, 990000m, 790000m, 990000m, 10, 2, null)]));
+
+        // Sản phẩm 2: khớp chính xác cụm "iPhone 15"
+        await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/products", new CreateAdminProductRequest(
+            cat.CategoryId, brand.BrandId, "iPhone 15 Pro Max", null, null, "ACTIVE",
+            null, null, [new CreateProductVariantRequest("IP15PM-256-TI", "Titan", 8, 256, null, null, 30990000m, 28990000m, 30990000m, 10, 2, null)]));
+
+        // 1. Tìm kiếm không dấu trên danh mục tiếng Việt có dấu + tên hãng
+        var accentSearch = await (await publicClient.GetAsync("/nextgen/api/v1/products?search=dien%20thoai%20apple"))
+            .Content.ReadFromJsonAsync<ApiResponse<ProductListResponseDto>>(JsonOpts);
+        Assert.Equal(2, accentSearch!.Data!.Total);
+
+        // 2. Tìm theo nhiều token kết hợp hãng + đời máy ("apple 15") và kiểm tra ranking
+        var multiToken = await (await publicClient.GetAsync("/nextgen/api/v1/products?search=iphone%2015&sortBy=relevance"))
+            .Content.ReadFromJsonAsync<ApiResponse<ProductListResponseDto>>(JsonOpts);
+        Assert.Single(multiToken!.Data!.Items);
+        Assert.Equal("iPhone 15 Pro Max", multiToken.Data.Items[0].Name);
+
+        // 3. Tìm theo mã SKU biến thể
+        var skuSearch = await (await publicClient.GetAsync("/nextgen/api/v1/products?search=IP15PM-256-TI"))
+            .Content.ReadFromJsonAsync<ApiResponse<ProductListResponseDto>>(JsonOpts);
+        Assert.Single(skuSearch!.Data!.Items);
+        Assert.Equal("iPhone 15 Pro Max", skuSearch.Data.Items[0].Name);
+    }
 }

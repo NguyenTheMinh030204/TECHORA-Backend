@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Techora.Infrastructure.Persistence;
@@ -49,13 +51,19 @@ public sealed class ProductService : IProductService
             query = query.Where(p => p.Status == normalizedStatus);
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
+        var searchTokens = TokenizeSearch(search);
+        if (searchTokens.Length > 0 && _db.Database.IsRelational())
         {
-            var term = search.Trim().ToLowerInvariant();
-            query = query.Where(p =>
-                p.Name.ToLower().Contains(term) ||
-                p.Brand.Name.ToLower().Contains(term) ||
-                p.Category.Name.ToLower().Contains(term));
+            foreach (var tok in searchTokens)
+            {
+                var token = tok;
+                query = query.Where(p =>
+                    p.Name.ToLower().Contains(token) ||
+                    p.Brand.Name.ToLower().Contains(token) ||
+                    p.Category.Name.ToLower().Contains(token) ||
+                    (p.Category.Parent != null && p.Category.Parent.Name.ToLower().Contains(token)) ||
+                    p.Variants.Any(v => v.Sku.ToLower().Contains(token)));
+            }
         }
 
         if (brandId.HasValue)
@@ -91,10 +99,40 @@ public sealed class ProductService : IProductService
         }
 
         var loaded = await query.ToListAsync(ct);
+
+        Dictionary<long, int>? relevanceScores = null;
+        if (searchTokens.Length > 0)
+        {
+            var normalizedQuery = NormalizeSearchText(search);
+            relevanceScores = new Dictionary<long, int>(loaded.Count);
+            var matched = new List<ProductEntity>(loaded.Count);
+
+            foreach (var entity in loaded)
+            {
+                var score = ComputeSearchRelevanceScore(entity, normalizedQuery, searchTokens);
+                if (score > 0)
+                {
+                    relevanceScores[entity.ProductId] = score;
+                    matched.Add(entity);
+                }
+            }
+
+            loaded = matched;
+        }
+
         var mapped = loaded.Select(MapProduct).ToList();
 
-        mapped = (sortBy ?? "newest").ToLowerInvariant() switch
+        var normalizedSort = string.IsNullOrWhiteSpace(sortBy)
+            ? (searchTokens.Length > 0 ? "relevance" : "newest")
+            : sortBy.Trim().ToLowerInvariant();
+
+        mapped = normalizedSort switch
         {
+            "relevance" when relevanceScores is not null => mapped
+                .OrderByDescending(p => relevanceScores.GetValueOrDefault(p.ProductId, 0))
+                .ThenByDescending(p => p.SoldCount)
+                .ThenByDescending(p => p.ProductId)
+                .ToList(),
             "price_asc" => mapped.OrderBy(p => p.MinPrice).ToList(),
             "price_desc" => mapped.OrderByDescending(p => p.MinPrice).ToList(),
             "best_seller" => mapped.OrderByDescending(p => p.SoldCount).ThenByDescending(p => p.ProductId).ToList(),
@@ -513,5 +551,75 @@ public sealed class ProductService : IProductService
             v.ImageUrl,
             v.IsActive,
             v.IsActive ? "ACTIVE" : "INACTIVE");
+    }
+
+    private static string NormalizeSearchText(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+
+        var decomposed = input.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        foreach (var ch in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
+                continue;
+
+            sb.Append(ch switch
+            {
+                'đ' or 'Đ' => 'd',
+                _ => char.ToLowerInvariant(ch)
+            });
+        }
+
+        return sb.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    private static string[] TokenizeSearch(string? input)
+    {
+        var normalized = NormalizeSearchText(input);
+        if (string.IsNullOrEmpty(normalized)) return [];
+
+        return normalized
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .Take(8)
+            .ToArray();
+    }
+
+    private static int ComputeSearchRelevanceScore(ProductEntity p, string normalizedQuery, string[] tokens)
+    {
+        var name = NormalizeSearchText(p.Name);
+        var brand = NormalizeSearchText(p.Brand?.Name);
+        var category = NormalizeSearchText(p.Category?.Name);
+        var parentCategory = NormalizeSearchText(p.Category?.Parent?.Name);
+        var skus = p.Variants.Select(v => NormalizeSearchText(v.Sku)).Where(s => s.Length > 0).ToArray();
+
+        var score = 0;
+
+        foreach (var tok in tokens)
+        {
+            var tokenScore = 0;
+            if (skus.Any(s => s == tok)) tokenScore += 120;
+            else if (skus.Any(s => s.Contains(tok, StringComparison.Ordinal))) tokenScore += 40;
+
+            if (name.Contains(tok, StringComparison.Ordinal)) tokenScore += 30;
+            if (brand.Contains(tok, StringComparison.Ordinal)) tokenScore += 20;
+            if (category.Contains(tok, StringComparison.Ordinal) || parentCategory.Contains(tok, StringComparison.Ordinal))
+                tokenScore += 15;
+
+            if (tokenScore == 0) return 0;
+            score += tokenScore;
+        }
+
+        if (normalizedQuery.Length > 0)
+        {
+            if (name.Contains(normalizedQuery, StringComparison.Ordinal)) score += 100;
+            if (name.StartsWith(normalizedQuery, StringComparison.Ordinal)) score += 50;
+        }
+
+        if (p.Variants.Any(v => (v.Inventory?.OnHandQty ?? 0) - (v.Inventory?.ReservedQty ?? 0) > 0))
+            score += 5;
+
+        return score;
     }
 }
