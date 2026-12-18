@@ -1,11 +1,10 @@
 <Solution>
   <Project Path="Techora.Api/Techora.Api.csproj" />
-  <Project Path="Techora.Infrastructure/Techora.Infrastructure.csproj" />
-  <Project Path="Techora.Modules.Catalog/Techora.Modules.Catalog.csproj" />
-  <Project Path="Techora.Modules.Commerce/Techora.Modules.Commerce.csproj" />
-  <Project Path="Techora.Modules.Ordering/Techora.Modules.Ordering.csproj" />
-  <Project Path="Techora.Modules.Portal/Techora.Modules.Portal.csproj" />
-  <Project Path="Techora.Modules.User/Techora.Modules.User.csproj" />
+  <Project Path="Techora.Catalog/Techora.Catalog.csproj" />
+  <Project Path="Techora.Commerce/Techora.Commerce.csproj" />
+  <Project Path="Techora.Identity/Techora.Identity.csproj" />
+  <Project Path="Techora.Ordering/Techora.Ordering.csproj" />
+  <Project Path="Techora.Portal/Techora.Portal.csproj" />
   <Project Path="Techora.Shared/Techora.Shared.csproj" />
   <Project Path="Techora.Tests/Techora.Tests.csproj" />
 </Solution>

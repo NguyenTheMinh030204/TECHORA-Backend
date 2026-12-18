@@ -6,9 +6,13 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Techora.Infrastructure.Persistence;
-using Techora.Infrastructure.Persistence.Entities;
-using Techora.Modules.User.Dtos;
+using Techora.Api.Data;
+using Techora.Identity.Entities;
+using Techora.Catalog.Entities;
+using Techora.Commerce.Entities;
+using Techora.Ordering.Entities;
+using Techora.Portal.Entities;
+using Techora.Identity.DTOs;
 using Techora.Shared.Contracts;
 
 namespace Techora.Tests;

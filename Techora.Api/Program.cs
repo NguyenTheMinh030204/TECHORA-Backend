@@ -6,18 +6,20 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using StackExchange.Redis;
-using Techora.Api.Middleware;
-using Techora.Infrastructure.Caching;
-using Techora.Infrastructure.Notifications;
-using Techora.Infrastructure.Persistence;
-using Techora.Infrastructure.Persistence.Entities;
-using Techora.Modules.Catalog;
-using Techora.Modules.Commerce;
-using Techora.Modules.Ordering;
-using Techora.Modules.Portal;
-using Techora.Modules.Portal.Hubs;
-using Techora.Modules.User;
-using Techora.Modules.User.Services;
+using Techora.Api.Data;
+using Techora.Api.Infrastructure;
+using Techora.Api.Middlewares;
+using Techora.Shared.Caching;
+using Techora.Shared.Notifications;
+
+using Techora.Identity.Entities;
+using Techora.Api.Modules.Catalog;
+using Techora.Api.Modules.Commerce;
+using Techora.Api.Modules.Ordering;
+using Techora.Api.Modules.Portal;
+using Techora.Portal.Hubs;
+using Techora.Api.Modules.Identity;
+using Techora.Identity.Services;
 using Techora.Shared.Contracts;
 using Techora.Shared.Options;
 using Techora.Shared.Security;
@@ -105,7 +107,7 @@ builder.Services.AddHttpClient("eSms", c => c.Timeout = TimeSpan.FromSeconds(10)
 builder.Services.AddScoped<IOtpSender, OtpSenderService>();
 
 // Đăng ký các module nghiệp vụ
-builder.Services.AddUserModule();
+builder.Services.AddIdentityModule();
 builder.Services.AddCatalogModule();
 builder.Services.AddCommerceModule();
 builder.Services.AddOrderingModule();
@@ -113,11 +115,6 @@ builder.Services.AddPortalModule();
 
 // Đăng ký Controller từ các module và chuẩn hóa lỗi validation về chung format ApiResponse
 builder.Services.AddControllers()
-    .AddApplicationPart(typeof(UserModuleExtensions).Assembly)
-    .AddApplicationPart(typeof(CatalogModuleExtensions).Assembly)
-    .AddApplicationPart(typeof(CommerceModuleExtensions).Assembly)
-    .AddApplicationPart(typeof(OrderingModuleExtensions).Assembly)
-    .AddApplicationPart(typeof(PortalModuleExtensions).Assembly)
     .AddJsonOptions(opt =>
     {
         opt.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;

@@ -2,9 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Techora.Infrastructure.Persistence.Entities;
-using Techora.Modules.Catalog.Dtos;
-using Techora.Modules.User.Dtos;
+using Techora.Identity.Entities;
+using Techora.Catalog.Entities;
+using Techora.Commerce.Entities;
+using Techora.Ordering.Entities;
+using Techora.Portal.Entities;
+using Techora.Catalog.DTOs;
+using Techora.Identity.DTOs;
 using Techora.Shared.Contracts;
 
 namespace Techora.Tests;

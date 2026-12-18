@@ -1,0 +1,151 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Techora.Catalog.Entities;
+using Techora.Commerce.Entities;
+using Techora.Identity.Entities;
+using Techora.Ordering.Entities;
+using Techora.Portal.Entities;
+
+namespace Techora.Api.Data;
+
+public static class DatabaseInitializer
+{
+    public static async Task InitializeAsync(
+        IServiceProvider services,
+        IHostEnvironment environment,
+        CancellationToken ct = default)
+    {
+        if (environment.IsEnvironment("Testing"))
+        {
+            return;
+        }
+
+        using var scope = services.CreateScope();
+        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DatabaseInitializer");
+        var db = scope.ServiceProvider.GetService<TechoraDbContext>();
+        if (db is null)
+        {
+            return;
+        }
+
+        // Thử kết nối lại vài lần lúc khởi động phòng trường hợp container MySQL chưa lên kịp.
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                await db.Database.EnsureCreatedAsync(ct);
+                break;
+            }
+            catch (Exception ex) when (attempt < 5)
+            {
+                logger.LogWarning(ex, "Database not ready yet (attempt {Attempt}/5). Retrying in 2s...", attempt);
+                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            }
+        }
+
+        if (db.Database.IsRelational())
+        {
+            await EnsureLiveChatTablesAsync(db, ct);
+            await EnsureUserSearchHistoryTableAsync(db, ct);
+        }
+
+        if (!await db.Users.AnyAsync(ct))
+        {
+            var now = DateTime.UtcNow;
+            var hash = BCrypt.Net.BCrypt.HashPassword("Techora@123");
+            db.Users.AddRange(
+                new UserEntity
+                {
+                    Role = UserRole.ADMIN,
+                    FullName = "TECHORA Admin",
+                    Email = "admin@techora.vn",
+                    Phone = "0900000001",
+                    PasswordHash = hash,
+                    Status = UserStatus.ACTIVE,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                },
+                new UserEntity
+                {
+                    Role = UserRole.STAFF,
+                    FullName = "TECHORA Staff",
+                    Email = "staff@techora.vn",
+                    Phone = "0900000002",
+                    PasswordHash = hash,
+                    Status = UserStatus.ACTIVE,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                },
+                new UserEntity
+                {
+                    Role = UserRole.CUSTOMER,
+                    FullName = "Khách hàng TECHORA",
+                    Email = "customer@techora.vn",
+                    Phone = "0900000003",
+                    PasswordHash = hash,
+                    Status = UserStatus.ACTIVE,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("Seeded initial TECHORA bootstrap accounts (admin/staff/customer @techora.vn).");
+        }
+    }
+
+    private static async Task EnsureLiveChatTablesAsync(TechoraDbContext db, CancellationToken ct)
+    {
+        // EnsureCreatedAsync does not add new tables to an already-populated MySQL schema.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS chat_conversations (
+                conversation_id BIGINT NOT NULL AUTO_INCREMENT,
+                customer_id BIGINT NOT NULL,
+                assigned_staff_id BIGINT NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'OPEN',
+                last_message_preview VARCHAR(500) NULL,
+                last_message_at DATETIME(6) NOT NULL,
+                customer_unread_count INT NOT NULL DEFAULT 0,
+                staff_unread_count INT NOT NULL DEFAULT 0,
+                created_at DATETIME(6) NOT NULL,
+                updated_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (conversation_id),
+                INDEX idx_chat_conv_customer (customer_id),
+                INDEX idx_chat_conv_status_last (status, last_message_at)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
+
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                message_id BIGINT NOT NULL AUTO_INCREMENT,
+                conversation_id BIGINT NOT NULL,
+                sender_id BIGINT NULL,
+                sender_role VARCHAR(32) NOT NULL,
+                message_type VARCHAR(32) NOT NULL DEFAULT 'TEXT',
+                content LONGTEXT NOT NULL,
+                metadata_json LONGTEXT NULL,
+                is_read TINYINT(1) NOT NULL DEFAULT 0,
+                created_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (message_id),
+                INDEX idx_chat_msg_conv_created (conversation_id, created_at)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
+    }
+
+    private static async Task EnsureUserSearchHistoryTableAsync(TechoraDbContext db, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS user_search_histories (
+                search_history_id BIGINT NOT NULL AUTO_INCREMENT,
+                user_id BIGINT NOT NULL,
+                keyword VARCHAR(120) NOT NULL,
+                normalized_keyword VARCHAR(120) NOT NULL,
+                searched_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (search_history_id),
+                UNIQUE KEY uk_user_search_history_kw (user_id, normalized_keyword),
+                INDEX idx_user_search_history_recent (user_id, searched_at)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
+    }
+}
