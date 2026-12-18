@@ -52,19 +52,6 @@ public sealed class ProductService : IProductService
         }
 
         var searchTokens = TokenizeSearch(search);
-        if (searchTokens.Length > 0 && _db.Database.IsRelational())
-        {
-            foreach (var tok in searchTokens)
-            {
-                var token = tok;
-                query = query.Where(p =>
-                    p.Name.ToLower().Contains(token) ||
-                    p.Brand.Name.ToLower().Contains(token) ||
-                    p.Category.Name.ToLower().Contains(token) ||
-                    (p.Category.Parent != null && p.Category.Parent.Name.ToLower().Contains(token)) ||
-                    p.Variants.Any(v => v.Sku.ToLower().Contains(token)));
-            }
-        }
 
         if (brandId.HasValue)
         {
@@ -586,6 +573,20 @@ public sealed class ProductService : IProductService
             .ToArray();
     }
 
+    private static readonly Dictionary<string, string[]> SearchSynonyms = new(StringComparer.Ordinal)
+    {
+        ["chuot"] = ["mouse"],
+        ["mouse"] = ["chuot"],
+        ["phim"] = ["keyboard"],
+        ["keyboard"] = ["ban phim", "phim"],
+        ["man"] = ["monitor"],
+        ["monitor"] = ["man hinh"],
+        ["sac"] = ["charger", "adapter"],
+        ["charger"] = ["sac"],
+        ["loa"] = ["speaker"],
+        ["speaker"] = ["loa"]
+    };
+
     private static int ComputeSearchRelevanceScore(ProductEntity p, string normalizedQuery, string[] tokens)
     {
         var name = NormalizeSearchText(p.Name);
@@ -594,21 +595,62 @@ public sealed class ProductService : IProductService
         var parentCategory = NormalizeSearchText(p.Category?.Parent?.Name);
         var skus = p.Variants.Select(v => NormalizeSearchText(v.Sku)).Where(s => s.Length > 0).ToArray();
 
+        // Support phrase-level synonyms (e.g. "ban phim" <-> "keyboard", "man hinh" <-> "monitor").
+        var expandedFullQueryMatch =
+            (normalizedQuery == "ban phim" && (name.Contains("keyboard", StringComparison.Ordinal) || category.Contains("keyboard", StringComparison.Ordinal)))
+            || (normalizedQuery == "man hinh" && (name.Contains("monitor", StringComparison.Ordinal) || category.Contains("monitor", StringComparison.Ordinal)))
+            || (normalizedQuery == "chuot" && (name.Contains("mouse", StringComparison.Ordinal) || category.Contains("mouse", StringComparison.Ordinal)));
+
+        var isCompoundCategory = !string.IsNullOrEmpty(p.Category?.Name)
+            && (p.Category.Name.Contains('&') || p.Category.Name.Contains('/') || p.Category.Name.Contains(','));
+        var matchedDirectField = false;
         var score = 0;
 
         foreach (var tok in tokens)
         {
             var tokenScore = 0;
-            if (skus.Any(s => s == tok)) tokenScore += 120;
-            else if (skus.Any(s => s.Contains(tok, StringComparison.Ordinal))) tokenScore += 40;
+            if (skus.Any(s => s == tok)) { tokenScore += 120; matchedDirectField = true; }
+            else if (skus.Any(s => s.Contains(tok, StringComparison.Ordinal))) { tokenScore += 40; matchedDirectField = true; }
 
-            if (name.Contains(tok, StringComparison.Ordinal)) tokenScore += 30;
-            if (brand.Contains(tok, StringComparison.Ordinal)) tokenScore += 20;
+            if (name.Contains(tok, StringComparison.Ordinal)) { tokenScore += 30; matchedDirectField = true; }
+            if (brand.Contains(tok, StringComparison.Ordinal)) { tokenScore += 20; matchedDirectField = true; }
             if (category.Contains(tok, StringComparison.Ordinal) || parentCategory.Contains(tok, StringComparison.Ordinal))
                 tokenScore += 15;
 
-            if (tokenScore == 0) return 0;
+            if (tokenScore == 0 && SearchSynonyms.TryGetValue(tok, out var syns))
+            {
+                if (syns.Any(syn => name.Contains(syn, StringComparison.Ordinal)))
+                {
+                    tokenScore += 20;
+                    matchedDirectField = true;
+                }
+                else if (!isCompoundCategory && syns.Any(syn =>
+                    category.Contains(syn, StringComparison.Ordinal)
+                    || parentCategory.Contains(syn, StringComparison.Ordinal)))
+                {
+                    tokenScore += 15;
+                }
+            }
+
+            if (tokenScore == 0)
+            {
+                if (expandedFullQueryMatch)
+                {
+                    tokenScore += 20;
+                    matchedDirectField = true;
+                }
+                else
+                {
+                    return 0;
+                }
+            }
             score += tokenScore;
+        }
+
+        // Prevent false positives in compound categories (e.g. "Chuột & Bàn phím" matching a mouse when searching "bàn phím").
+        if (isCompoundCategory && !matchedDirectField && !parentCategory.Contains(normalizedQuery, StringComparison.Ordinal))
+        {
+            return 0;
         }
 
         if (normalizedQuery.Length > 0)

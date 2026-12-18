@@ -239,6 +239,8 @@ public sealed class OrdersService : IOrdersService
             CreatedAt = now
         });
 
+        OrderStateMachine.EnqueueOrderNotification(_db, order, order.Status, null, now);
+
         OrderStateMachine.EnqueueOutbox(
             _db,
             "Order",

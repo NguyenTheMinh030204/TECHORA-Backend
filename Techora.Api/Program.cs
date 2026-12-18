@@ -66,6 +66,8 @@ if (builder.Environment.IsDevelopment())
             var v = trimmed[(sep + 1)..].Trim().Trim('"');
             if (k == "MINIO_ACCESS_KEY" && !string.IsNullOrEmpty(v)) builder.Configuration["Minio:AccessKey"] = v;
             else if (k == "MINIO_SECRET_KEY" && !string.IsNullOrEmpty(v)) builder.Configuration["Minio:SecretKey"] = v;
+            else if (k == "MAIL_USERNAME" && !string.IsNullOrEmpty(v)) builder.Configuration["Mail:Username"] = v;
+            else if (k == "MAIL_PASSWORD" && !string.IsNullOrEmpty(v)) builder.Configuration["Mail:Password"] = v;
         }
     }
 }
@@ -144,10 +146,31 @@ var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get
 builder.Services.AddCors(opt =>
 {
     opt.AddPolicy("TechoraCors", p =>
-        p.WithOrigins(allowedOrigins)
-            .AllowAnyHeader()
+    {
+        if (builder.Environment.IsDevelopment())
+        {
+            // Allow localhost and RFC 1918 private LAN IP origins (10.x, 172.16-31.x, 192.168.x) in Development for mobile QR testing.
+            p.SetIsOriginAllowed(origin =>
+                allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase)
+                || (Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+                    && (uri.Host == "localhost"
+                        || uri.Host == "127.0.0.1"
+                        || uri.Host.StartsWith("192.168.", StringComparison.Ordinal)
+                        || uri.Host.StartsWith("10.", StringComparison.Ordinal)
+                        || (System.Net.IPAddress.TryParse(uri.Host, out var ip)
+                            && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+                            && ip.GetAddressBytes() is [172, >= 16 and <= 31, _, _])
+                        || uri.Host.EndsWith(".trycloudflare.com", StringComparison.OrdinalIgnoreCase))));
+        }
+        else
+        {
+            p.WithOrigins(allowedOrigins);
+        }
+
+        p.AllowAnyHeader()
             .AllowAnyMethod()
-            .AllowCredentials());
+            .AllowCredentials();
+    });
 });
 
 // Cấu hình JWT Bearer, kiểm tra kỹ loại token, blacklist, trạng thái khóa tài khoản và tokenVersion
@@ -181,10 +204,12 @@ builder.Services
         {
             OnMessageReceived = ctx =>
             {
-                // SignalR WebSocket handshake sends the JWT access_token via query string.
+                // SignalR WebSocket handshake and SSE payment streams send the JWT access_token via query string.
                 var accessToken = ctx.Request.Query["access_token"];
                 var path = ctx.HttpContext.Request.Path;
-                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+                if (!string.IsNullOrEmpty(accessToken) &&
+                    (path.StartsWithSegments("/hubs")
+                     || path.Value?.Contains("/payments/orders/", StringComparison.OrdinalIgnoreCase) == true))
                 {
                     ctx.Token = accessToken;
                 }

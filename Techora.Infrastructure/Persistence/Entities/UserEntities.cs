@@ -67,3 +67,13 @@ public sealed class AuditLogEntity
     public string? NewValue { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
+
+public sealed class UserSearchHistoryEntity
+{
+    public long SearchHistoryId { get; set; }
+    public long UserId { get; set; }
+    public UserEntity User { get; set; } = null!;
+    public string Keyword { get; set; } = string.Empty;
+    public string NormalizedKeyword { get; set; } = string.Empty;
+    public DateTime SearchedAt { get; set; } = DateTime.UtcNow;
+}

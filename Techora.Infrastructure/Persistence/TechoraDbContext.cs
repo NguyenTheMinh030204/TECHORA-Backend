@@ -44,6 +44,7 @@ public sealed class TechoraDbContext : DbContext
     public DbSet<SupportTicketEntity> SupportTickets => Set<SupportTicketEntity>();
     public DbSet<ChatConversationEntity> ChatConversations => Set<ChatConversationEntity>();
     public DbSet<ChatMessageEntity> ChatMessages => Set<ChatMessageEntity>();
+    public DbSet<UserSearchHistoryEntity> UserSearchHistories => Set<UserSearchHistoryEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -640,6 +641,20 @@ public sealed class TechoraDbContext : DbContext
             e.HasOne(x => x.Conversation).WithMany(c => c.Messages).HasForeignKey(x => x.ConversationId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Sender).WithMany().HasForeignKey(x => x.SenderId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => new { x.ConversationId, x.CreatedAt }).HasDatabaseName("idx_chat_msg_conv_created");
+        });
+
+        modelBuilder.Entity<UserSearchHistoryEntity>(e =>
+        {
+            e.ToTable("user_search_histories");
+            e.HasKey(x => x.SearchHistoryId);
+            e.Property(x => x.SearchHistoryId).HasColumnName("search_history_id").ValueGeneratedOnAdd();
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.Keyword).HasColumnName("keyword").HasMaxLength(120).IsRequired();
+            e.Property(x => x.NormalizedKeyword).HasColumnName("normalized_keyword").HasMaxLength(120).IsRequired();
+            e.Property(x => x.SearchedAt).HasColumnName("searched_at");
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.UserId, x.NormalizedKeyword }).IsUnique().HasDatabaseName("uk_user_search_history_kw");
+            e.HasIndex(x => new { x.UserId, x.SearchedAt }).HasDatabaseName("idx_user_search_history_recent");
         });
     }
 

@@ -45,7 +45,8 @@ public sealed record NotificationResponseDto(
     string Title,
     string Content,
     bool IsRead,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? OrderCode = null);
 
 public sealed record NotificationListResponseDto(
     List<NotificationResponseDto> Items,

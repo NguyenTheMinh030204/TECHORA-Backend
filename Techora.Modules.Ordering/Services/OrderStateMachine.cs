@@ -67,6 +67,72 @@ public static class OrderStateMachine
             Note = note,
             CreatedAt = now
         });
+
+        EnqueueOrderNotification(db, order, toStatus, note, now);
+    }
+
+    public static void EnqueueOrderNotification(
+        TechoraDbContext db, OrderEntity order, string status, string? note, DateTime now)
+    {
+        if (order.UserId <= 0)
+        {
+            return;
+        }
+
+        var (title, defaultContent) = status.ToUpperInvariant() switch
+        {
+            "PENDING_PAYMENT" => (
+                $"Đơn hàng #{order.OrderCode} đang chờ thanh toán",
+                $"Đơn hàng #{order.OrderCode} đã được khởi tạo và giữ chỗ tồn kho. Vui lòng hoàn tất thanh toán trong vòng 30 phút."),
+            "WAITING_CONFIRMATION" => string.Equals(order.PaymentStatus, "PAID", StringComparison.OrdinalIgnoreCase)
+                ? (
+                    $"Thanh toán thành công đơn hàng #{order.OrderCode}",
+                    $"TECHORA đã nhận đủ thanh toán cho đơn hàng #{order.OrderCode}. Đơn hàng đang chờ nhân viên xác nhận.")
+                : (
+                    $"Đã tiếp nhận đơn hàng #{order.OrderCode}",
+                    $"Đơn hàng #{order.OrderCode} đã được tiếp nhận và đang chờ nhân viên xác nhận."),
+            "CONFIRMED" => (
+                $"Đơn hàng #{order.OrderCode} đã được xác nhận",
+                $"Nhân viên TECHORA đã xác nhận đơn hàng #{order.OrderCode} và đang chuẩn bị xuất kho."),
+            "PREPARING" => (
+                $"Đơn hàng #{order.OrderCode} đang được chuẩn bị",
+                $"Kho TECHORA đang kiểm tra và đóng gói sản phẩm cho đơn hàng #{order.OrderCode}."),
+            "PICKED_UP" => (
+                $"Đơn hàng #{order.OrderCode} đã bàn giao vận chuyển",
+                $"Đơn hàng #{order.OrderCode} đã được đóng gói và bàn giao cho đơn vị vận chuyển."),
+            "SHIPPING" => (
+                $"Đơn hàng #{order.OrderCode} đang được giao",
+                $"Đơn hàng #{order.OrderCode} đang trên đường giao đến bạn. Vui lòng chú ý điện thoại."),
+            "DELIVERED" => (
+                $"Đơn hàng #{order.OrderCode} đã giao thành công",
+                $"Đơn hàng #{order.OrderCode} đã được giao thành công. Cảm ơn bạn đã mua sắm tại TECHORA!"),
+            "COMPLETED" => (
+                $"Đơn hàng #{order.OrderCode} đã hoàn tất",
+                $"Đơn hàng #{order.OrderCode} đã hoàn tất. Bạn có thể đánh giá sản phẩm trong chi tiết đơn hàng."),
+            "RETURNING" => (
+                $"Đơn hàng #{order.OrderCode} đang hoàn về kho",
+                $"Đơn hàng #{order.OrderCode} đang trong quá trình hoàn về kho TECHORA."),
+            "CANCELLED" => (
+                $"Đơn hàng #{order.OrderCode} đã bị hủy",
+                $"Đơn hàng #{order.OrderCode} đã chuyển sang trạng thái Đã hủy."),
+            _ => (
+                $"Cập nhật đơn hàng #{order.OrderCode}",
+                $"Đơn hàng #{order.OrderCode} vừa cập nhật trạng thái sang {status}.")
+        };
+
+        var content = !string.IsNullOrWhiteSpace(note)
+            ? $"{defaultContent} ({note.Trim()})"
+            : defaultContent;
+
+        db.Notifications.Add(new NotificationEntity
+        {
+            UserId = order.UserId,
+            OrderId = order.OrderId,
+            Title = title,
+            Content = content,
+            IsRead = false,
+            CreatedAt = now
+        });
     }
 
     public static void EnqueueOutbox(

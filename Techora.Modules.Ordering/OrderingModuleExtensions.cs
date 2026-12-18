@@ -8,6 +8,9 @@ public static class OrderingModuleExtensions
 {
     public static IServiceCollection AddOrderingModule(this IServiceCollection services)
     {
+        services.AddSingleton<IQrPaymentTokenService, QrPaymentTokenService>();
+        services.AddSingleton<IQrPaymentRealtimeBroadcaster, QrPaymentRealtimeBroadcaster>();
+
         services.AddScoped<IOrdersService, OrdersService>();
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<IShipmentService, ShipmentService>();

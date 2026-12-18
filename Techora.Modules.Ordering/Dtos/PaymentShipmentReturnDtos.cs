@@ -38,7 +38,23 @@ public sealed record PaymentIntentResponseDto(
     long? RemainingSeconds,
     string ServerTime,
     bool DemoEnabled,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? QrToken = null,
+    bool QrScanned = false,
+    string? QrScannedAt = null);
+
+public sealed record QrPaymentSessionDto(
+    long PaymentId,
+    long OrderId,
+    string OrderCode,
+    string RecipientName,
+    decimal Amount,
+    string PaymentStatus,
+    string OrderStatus,
+    bool QrScanned,
+    string? QrScannedAt,
+    string? ExpiresAt,
+    string Message);
 
 public sealed record SimulateCallbackResponseDto(
     long PaymentId,

@@ -3,18 +3,25 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS builder
 WORKDIR /src
 
 COPY Techora.slnx ./
-COPY dotnet/Techora.Shared/Techora.Shared.csproj dotnet/Techora.Shared/
-COPY dotnet/Techora.Infrastructure/Techora.Infrastructure.csproj dotnet/Techora.Infrastructure/
-COPY dotnet/Techora.Modules.User/Techora.Modules.User.csproj dotnet/Techora.Modules.User/
-COPY dotnet/Techora.Modules.Catalog/Techora.Modules.Catalog.csproj dotnet/Techora.Modules.Catalog/
-COPY dotnet/Techora.Modules.Commerce/Techora.Modules.Commerce.csproj dotnet/Techora.Modules.Commerce/
-COPY dotnet/Techora.Modules.Ordering/Techora.Modules.Ordering.csproj dotnet/Techora.Modules.Ordering/
-COPY dotnet/Techora.Modules.Portal/Techora.Modules.Portal.csproj dotnet/Techora.Modules.Portal/
-COPY dotnet/Techora.Api/Techora.Api.csproj dotnet/Techora.Api/
-RUN dotnet restore dotnet/Techora.Api/Techora.Api.csproj
+COPY Techora.Shared/Techora.Shared.csproj Techora.Shared/
+COPY Techora.Infrastructure/Techora.Infrastructure.csproj Techora.Infrastructure/
+COPY Techora.Modules.User/Techora.Modules.User.csproj Techora.Modules.User/
+COPY Techora.Modules.Catalog/Techora.Modules.Catalog.csproj Techora.Modules.Catalog/
+COPY Techora.Modules.Commerce/Techora.Modules.Commerce.csproj Techora.Modules.Commerce/
+COPY Techora.Modules.Ordering/Techora.Modules.Ordering.csproj Techora.Modules.Ordering/
+COPY Techora.Modules.Portal/Techora.Modules.Portal.csproj Techora.Modules.Portal/
+COPY Techora.Api/Techora.Api.csproj Techora.Api/
+RUN dotnet restore Techora.Api/Techora.Api.csproj
 
-COPY dotnet/ dotnet/
-RUN dotnet publish dotnet/Techora.Api/Techora.Api.csproj -c Release -o /app/publish --no-restore
+COPY Techora.Shared/ Techora.Shared/
+COPY Techora.Infrastructure/ Techora.Infrastructure/
+COPY Techora.Modules.User/ Techora.Modules.User/
+COPY Techora.Modules.Catalog/ Techora.Modules.Catalog/
+COPY Techora.Modules.Commerce/ Techora.Modules.Commerce/
+COPY Techora.Modules.Ordering/ Techora.Modules.Ordering/
+COPY Techora.Modules.Portal/ Techora.Modules.Portal/
+COPY Techora.Api/ Techora.Api/
+RUN dotnet publish Techora.Api/Techora.Api.csproj -c Release -o /app/publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app

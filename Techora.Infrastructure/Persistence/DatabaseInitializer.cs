@@ -44,6 +44,7 @@ public static class DatabaseInitializer
         if (db.Database.IsRelational())
         {
             await EnsureLiveChatTablesAsync(db, ct);
+            await EnsureUserSearchHistoryTableAsync(db, ct);
         }
 
         if (!await db.Users.AnyAsync(ct))
@@ -124,6 +125,22 @@ public static class DatabaseInitializer
                 created_at DATETIME(6) NOT NULL,
                 PRIMARY KEY (message_id),
                 INDEX idx_chat_msg_conv_created (conversation_id, created_at)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
+    }
+
+    private static async Task EnsureUserSearchHistoryTableAsync(TechoraDbContext db, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS user_search_histories (
+                search_history_id BIGINT NOT NULL AUTO_INCREMENT,
+                user_id BIGINT NOT NULL,
+                keyword VARCHAR(120) NOT NULL,
+                normalized_keyword VARCHAR(120) NOT NULL,
+                searched_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (search_history_id),
+                UNIQUE KEY uk_user_search_history_kw (user_id, normalized_keyword),
+                INDEX idx_user_search_history_recent (user_id, searched_at)
             ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
             """, ct);
     }

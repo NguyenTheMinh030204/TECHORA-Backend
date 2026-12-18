@@ -16,6 +16,10 @@ public interface IPaymentService
     Task<SimulateCallbackResponseDto> SimulateSuccessAsync(long userId, bool isStaffOrAdmin, long paymentId, CancellationToken ct);
     Task<SimulateCallbackResponseDto> SimulateFailureAsync(
         long userId, bool isStaffOrAdmin, long paymentId, string reason, CancellationToken ct);
+    Task<QrPaymentSessionDto> ScanQrPaymentAsync(string token, CancellationToken ct);
+    Task<SimulateCallbackResponseDto> ConfirmQrPaymentAsync(string token, CancellationToken ct);
+    Task<SimulateCallbackResponseDto> CancelQrPaymentAsync(string token, string? reason, CancellationToken ct);
+    Task EnsureCanSubscribeOrderPaymentAsync(long userId, bool isStaffOrAdmin, string orderCode, CancellationToken ct);
     Task<AdminPaymentListResponseDto> GetAdminPaymentsAsync(
         int page, int size, string? status, string? method, string? search, DateOnly? fromDate, DateOnly? toDate, CancellationToken ct);
     Task<PaymentLedgerSummaryResponseDto> GetLedgerSummaryAsync(DateOnly? fromDate, DateOnly? toDate, CancellationToken ct);
@@ -26,11 +30,19 @@ public sealed class PaymentService : IPaymentService
     private const int PaymentExpiryMinutes = 30;
     private readonly TechoraDbContext _db;
     private readonly IStockReservationService _stockReservation;
+    private readonly IQrPaymentTokenService _qrTokenService;
+    private readonly IQrPaymentRealtimeBroadcaster _qrRealtime;
 
-    public PaymentService(TechoraDbContext db, IStockReservationService stockReservation)
+    public PaymentService(
+        TechoraDbContext db,
+        IStockReservationService stockReservation,
+        IQrPaymentTokenService qrTokenService,
+        IQrPaymentRealtimeBroadcaster qrRealtime)
     {
         _db = db;
         _stockReservation = stockReservation;
+        _qrTokenService = qrTokenService;
+        _qrRealtime = qrRealtime;
     }
 
     public async Task<PaymentIntentResponseDto> CreatePaymentIntentAsync(
@@ -84,6 +96,8 @@ public sealed class PaymentService : IPaymentService
         var remainingSeconds = Math.Max(0, (long)(expiresAt - now).TotalSeconds);
         var isCod = method == "COD";
         var transferContent = isCod ? null : $"TECHORA {order.OrderCode}";
+        var qrToken = isCod ? null : _qrTokenService.GenerateToken(payment.PaymentId, order.OrderCode, expiresAt);
+        var qrScannedAt = isCod ? null : await _qrRealtime.GetScannedAtAsync(payment.PaymentId, ct);
         var qrContent = isCod
             ? null
             : $"https://img.vietqr.io/image/MB-0987654321-compact2.png?amount={order.FinalAmount:0}&addInfo={Uri.EscapeDataString(transferContent!)}&accountName=TECHORA%20VIETNAM";
@@ -110,7 +124,94 @@ public sealed class PaymentService : IPaymentService
             isCod ? null : remainingSeconds,
             OrderStateMachine.FormatIsoUtc(now),
             DemoEnabled: true,
-            payment.CreatedAt);
+            payment.CreatedAt,
+            QrToken: qrToken,
+            QrScanned: !string.IsNullOrWhiteSpace(qrScannedAt),
+            QrScannedAt: qrScannedAt);
+    }
+
+    public async Task<QrPaymentSessionDto> ScanQrPaymentAsync(string token, CancellationToken ct)
+    {
+        var payment = await ValidateAndLoadQrPaymentAsync(token, ct);
+        var order = payment.Order;
+        var scannedAt = await _qrRealtime.MarkScannedAsync(payment.PaymentId, ct);
+
+        _qrRealtime.Broadcast(new QrPaymentRealtimeEventDto(
+            Guid.NewGuid().ToString("N"),
+            "QR_SCANNED",
+            order.OrderId,
+            order.OrderCode,
+            payment.PaymentId,
+            payment.Status,
+            order.Status,
+            QrScanned: true,
+            QrScannedAt: scannedAt,
+            Message: "Đã quét mã QR trên thiết bị di động! Bạn có thể xác nhận thanh toán.",
+            Timestamp: OrderStateMachine.FormatIsoUtc(DateTime.UtcNow)));
+
+        var expiresAt = order.CreatedAt.AddMinutes(PaymentExpiryMinutes);
+        return new QrPaymentSessionDto(
+            payment.PaymentId,
+            order.OrderId,
+            order.OrderCode,
+            order.RecipientName,
+            payment.Amount,
+            payment.Status,
+            order.Status,
+            QrScanned: true,
+            QrScannedAt: scannedAt,
+            ExpiresAt: OrderStateMachine.FormatIsoUtc(expiresAt),
+            Message: payment.Status == "PAID"
+                ? "Đơn hàng này đã được thanh toán thành công."
+                : "Đã kết nối phiên thanh toán QR. Vui lòng xác nhận thanh toán.");
+    }
+
+    public async Task<SimulateCallbackResponseDto> ConfirmQrPaymentAsync(string token, CancellationToken ct)
+    {
+        var payment = await ValidateAndLoadQrPaymentAsync(token, ct);
+        await _qrRealtime.MarkScannedAsync(payment.PaymentId, ct);
+        return await MarkPaymentSuccessAsync(payment, ct);
+    }
+
+    public async Task<SimulateCallbackResponseDto> CancelQrPaymentAsync(string token, string? reason, CancellationToken ct)
+    {
+        var payment = await ValidateAndLoadQrPaymentAsync(token, ct);
+        if (payment.Status == "PAID")
+        {
+            throw AppException.BadRequest("Giao dịch đã hoàn tất thanh toán, không thể hủy.", "ERR_PAYMENT_ALREADY_PAID");
+        }
+        return await MarkPaymentFailureAsync(payment, string.IsNullOrWhiteSpace(reason) ? "Khách hàng hủy thanh toán trên thiết bị quét QR" : reason.Trim(), ct);
+    }
+
+    public async Task EnsureCanSubscribeOrderPaymentAsync(
+        long userId, bool isStaffOrAdmin, string orderCode, CancellationToken ct)
+    {
+        var order = await _db.Orders
+            .AsNoTracking()
+            .Where(o => o.OrderCode == orderCode.Trim())
+            .Select(o => new { o.UserId })
+            .FirstOrDefaultAsync(ct)
+            ?? throw AppException.NotFound("Không tìm thấy đơn hàng.", "ERR_ORDER_NOT_FOUND");
+
+        if (!isStaffOrAdmin && order.UserId != userId)
+        {
+            throw AppException.Forbidden("Bạn không có quyền theo dõi trạng thái thanh toán của đơn hàng này.");
+        }
+    }
+
+    private async Task<PaymentEntity> ValidateAndLoadQrPaymentAsync(string token, CancellationToken ct)
+    {
+        if (!_qrTokenService.TryValidateToken(token, out var payload, out var error) || payload is null)
+        {
+            throw AppException.BadRequest(error, "ERR_INVALID_QR_TOKEN");
+        }
+
+        var payment = await _db.Payments
+            .Include(p => p.Order)
+            .FirstOrDefaultAsync(p => p.PaymentId == payload.PaymentId && p.Order.OrderCode == payload.OrderCode, ct)
+            ?? throw AppException.NotFound("Không tìm thấy giao dịch thanh toán tương ứng với mã QR.", "ERR_PAYMENT_NOT_FOUND");
+
+        return payment;
     }
 
     public async Task<SimulateCallbackResponseDto> SimulateCallbackAsync(SimulateCallbackRequest request, CancellationToken ct)
@@ -287,6 +388,20 @@ public sealed class PaymentService : IPaymentService
                 new { payment.PaymentId, order.OrderId, order.OrderCode, payment.Amount }, now);
 
             await _db.SaveChangesAsync(ct);
+
+            var scannedAt = await _qrRealtime.GetScannedAtAsync(payment.PaymentId, ct);
+            _qrRealtime.Broadcast(new QrPaymentRealtimeEventDto(
+                Guid.NewGuid().ToString("N"),
+                "PAID",
+                order.OrderId,
+                order.OrderCode,
+                payment.PaymentId,
+                payment.Status,
+                order.Status,
+                QrScanned: true,
+                QrScannedAt: scannedAt,
+                Message: "Thanh toán thành công!",
+                Timestamp: OrderStateMachine.FormatIsoUtc(now)));
         }
 
         return new SimulateCallbackResponseDto(
@@ -317,6 +432,20 @@ public sealed class PaymentService : IPaymentService
         }
 
         await _db.SaveChangesAsync(ct);
+
+        var scannedAt = await _qrRealtime.GetScannedAtAsync(payment.PaymentId, ct);
+        _qrRealtime.Broadcast(new QrPaymentRealtimeEventDto(
+            Guid.NewGuid().ToString("N"),
+            "FAILED",
+            order.OrderId,
+            order.OrderCode,
+            payment.PaymentId,
+            payment.Status,
+            order.Status,
+            QrScanned: !string.IsNullOrWhiteSpace(scannedAt),
+            QrScannedAt: scannedAt,
+            Message: $"Thanh toán thất bại: {reason}",
+            Timestamp: OrderStateMachine.FormatIsoUtc(now)));
 
         return new SimulateCallbackResponseDto(
             payment.PaymentId,

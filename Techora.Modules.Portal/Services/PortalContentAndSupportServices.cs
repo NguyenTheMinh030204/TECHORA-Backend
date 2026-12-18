@@ -131,7 +131,13 @@ public sealed class NotificationService : INotificationService
             .Skip((safePage - 1) * safeSize)
             .Take(safeSize)
             .Select(n => new NotificationResponseDto(
-                n.NotificationId, n.OrderId, n.Title, n.Content, n.IsRead, n.CreatedAt))
+                n.NotificationId,
+                n.OrderId,
+                n.Title,
+                n.Content,
+                n.IsRead,
+                n.CreatedAt,
+                n.Order != null ? n.Order.OrderCode : null))
             .ToListAsync(ct);
 
         var pageInfo = PageResponse<NotificationResponseDto>.Of(rows, safePage, safeSize, total);

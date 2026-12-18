@@ -1,13 +1,11 @@
 <Solution>
-  <Folder Name="/dotnet/">
-    <Project Path="dotnet/Techora.Api/Techora.Api.csproj" />
-    <Project Path="dotnet/Techora.Infrastructure/Techora.Infrastructure.csproj" />
-    <Project Path="dotnet/Techora.Modules.Catalog/Techora.Modules.Catalog.csproj" />
-    <Project Path="dotnet/Techora.Modules.Commerce/Techora.Modules.Commerce.csproj" />
-    <Project Path="dotnet/Techora.Modules.Ordering/Techora.Modules.Ordering.csproj" />
-    <Project Path="dotnet/Techora.Modules.Portal/Techora.Modules.Portal.csproj" />
-    <Project Path="dotnet/Techora.Modules.User/Techora.Modules.User.csproj" />
-    <Project Path="dotnet/Techora.Shared/Techora.Shared.csproj" />
-    <Project Path="dotnet/Techora.Tests/Techora.Tests.csproj" />
-  </Folder>
+  <Project Path="Techora.Api/Techora.Api.csproj" />
+  <Project Path="Techora.Infrastructure/Techora.Infrastructure.csproj" />
+  <Project Path="Techora.Modules.Catalog/Techora.Modules.Catalog.csproj" />
+  <Project Path="Techora.Modules.Commerce/Techora.Modules.Commerce.csproj" />
+  <Project Path="Techora.Modules.Ordering/Techora.Modules.Ordering.csproj" />
+  <Project Path="Techora.Modules.Portal/Techora.Modules.Portal.csproj" />
+  <Project Path="Techora.Modules.User/Techora.Modules.User.csproj" />
+  <Project Path="Techora.Shared/Techora.Shared.csproj" />
+  <Project Path="Techora.Tests/Techora.Tests.csproj" />
 </Solution>
