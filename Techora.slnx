@@ -6,5 +6,5 @@
   <Project Path="Techora.Ordering/Techora.Ordering.csproj" />
   <Project Path="Techora.Portal/Techora.Portal.csproj" />
   <Project Path="Techora.Shared/Techora.Shared.csproj" />
-  <Project Path="Techora.Tests/Techora.Tests.csproj" />
+  <Project Path="tests/Techora.Tests/Techora.Tests.csproj" />
 </Solution>
