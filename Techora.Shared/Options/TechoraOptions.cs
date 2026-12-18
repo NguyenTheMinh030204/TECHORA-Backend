@@ -69,3 +69,15 @@ public sealed class InventoryResilienceOptions
     public int MaxConcurrent { get; set; } = 100;
     public int AcquireTimeoutMs { get; set; } = 2000;
 }
+
+public sealed class RateLimitingOptions
+{
+    public const string SectionName = "RateLimiting";
+    public bool Enabled { get; set; } = true;
+    public int AuthPermitLimit { get; set; } = 10;
+    public int AuthWindowSeconds { get; set; } = 60;
+    public int CheckoutPermitLimit { get; set; } = 15;
+    public int CheckoutWindowSeconds { get; set; } = 60;
+    public int PublicPermitLimit { get; set; } = 180;
+    public int PublicWindowSeconds { get; set; } = 60;
+}

@@ -1,14 +1,21 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
+using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Scalar.AspNetCore;
 using StackExchange.Redis;
 using Techora.Api.Data;
+using Techora.Api.Filters;
 using Techora.Api.Infrastructure;
 using Techora.Api.Middlewares;
+using Techora.Identity.Validators;
+using Techora.Ordering.Validators;
 using Techora.Shared.Caching;
 using Techora.Shared.Notifications;
 
@@ -81,6 +88,7 @@ builder.Services.Configure<MailOptions>(builder.Configuration.GetSection(MailOpt
 builder.Services.Configure<SmsOptions>(builder.Configuration.GetSection(SmsOptions.SectionName));
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 builder.Services.Configure<InventoryResilienceOptions>(builder.Configuration.GetSection(InventoryResilienceOptions.SectionName));
+builder.Services.Configure<RateLimitingOptions>(builder.Configuration.GetSection(RateLimitingOptions.SectionName));
 
 // Kết nối MySQL qua EF Core (môi trường Testing thì bỏ qua để test tự inject DB riêng)
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
@@ -102,8 +110,9 @@ if (!builder.Environment.IsEnvironment("Testing") && !string.IsNullOrWhiteSpace(
 }
 builder.Services.AddSingleton<ICacheStore, RedisCacheStore>();
 
-// Gửi OTP ra ngoài qua MailKit SMTP và eSMS
-builder.Services.AddHttpClient("eSms", c => c.Timeout = TimeSpan.FromSeconds(10));
+// Outbound HTTP clients protected by Polly v8 standard resilience (retry, circuit breaker, timeout).
+builder.Services.AddHttpClient("eSms", c => c.Timeout = TimeSpan.FromSeconds(10))
+    .AddStandardResilienceHandler();
 builder.Services.AddScoped<IOtpSender, OtpSenderService>();
 
 // Đăng ký các module nghiệp vụ
@@ -113,8 +122,15 @@ builder.Services.AddCommerceModule();
 builder.Services.AddOrderingModule();
 builder.Services.AddPortalModule();
 
+// Đăng ký FluentValidation validators từ các module
+builder.Services.AddValidatorsFromAssemblyContaining<LoginInitiateRequestValidator>();
+builder.Services.AddValidatorsFromAssemblyContaining<CreateOrderRequestValidator>();
+
 // Đăng ký Controller từ các module và chuẩn hóa lỗi validation về chung format ApiResponse
-builder.Services.AddControllers()
+builder.Services.AddControllers(opt =>
+    {
+        opt.Filters.Add<FluentValidationFilter>();
+    })
     .AddJsonOptions(opt =>
     {
         opt.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
@@ -270,6 +286,87 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (ctx, ct) =>
+    {
+        var retryAfterSeconds = ctx.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter)
+            ? Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
+            : 60;
+
+        ctx.HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString();
+        ctx.HttpContext.Response.ContentType = "application/json; charset=utf-8";
+        var payload = ApiResponse<object>.Fail(
+            429,
+            $"Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau {retryAfterSeconds} giây.",
+            "ERR_RATE_LIMIT_EXCEEDED");
+        await ctx.HttpContext.Response.WriteAsync(
+            JsonSerializer.Serialize(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+            ct);
+    };
+
+    static string ResolveClientIp(HttpContext http) =>
+        http.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
+        ?? http.Connection.RemoteIpAddress?.ToString()
+        ?? "unknown";
+
+    static RateLimitingOptions GetRateLimitOptions(HttpContext http) =>
+        http.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<RateLimitingOptions>>().Value;
+
+    options.AddPolicy("auth-strict", http =>
+    {
+        var cfg = GetRateLimitOptions(http);
+        if (!cfg.Enabled) return RateLimitPartition.GetNoLimiter("disabled");
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: $"auth:{ResolveClientIp(http)}",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, cfg.AuthPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, cfg.AuthWindowSeconds)),
+                QueueLimit = 0
+            });
+    });
+
+    options.AddPolicy("order-checkout", http =>
+    {
+        var cfg = GetRateLimitOptions(http);
+        if (!cfg.Enabled) return RateLimitPartition.GetNoLimiter("disabled");
+        var userId = http.User?.FindFirst(SecurityConstants.ClaimUserId)?.Value;
+        var key = !string.IsNullOrWhiteSpace(userId) ? $"checkout:u:{userId}" : $"checkout:ip:{ResolveClientIp(http)}";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: key,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, cfg.CheckoutPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, cfg.CheckoutWindowSeconds)),
+                QueueLimit = 0
+            });
+    });
+
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>
+    {
+        var cfg = GetRateLimitOptions(http);
+        if (!cfg.Enabled) return RateLimitPartition.GetNoLimiter("disabled");
+        var path = http.Request.Path.Value ?? string.Empty;
+        if (path.StartsWith("/health", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/scalar", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase))
+        {
+            return RateLimitPartition.GetNoLimiter("bypass");
+        }
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: $"global:{ResolveClientIp(http)}",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, cfg.PublicPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, cfg.PublicWindowSeconds)),
+                QueueLimit = 0
+            });
+    });
+});
+
 var app = builder.Build();
 
 app.UseMiddleware<GlobalExceptionMiddleware>();
@@ -277,10 +374,15 @@ app.UseMiddleware<GlobalExceptionMiddleware>();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.MapScalarApiReference(opt =>
+    {
+        opt.Title = "TECHORA .NET 10 API";
+    });
 }
 
 app.UseCors("TechoraCors");
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(ApiResponse<object>.Ok("TECHORA .NET API is healthy", new { status = "UP" })));

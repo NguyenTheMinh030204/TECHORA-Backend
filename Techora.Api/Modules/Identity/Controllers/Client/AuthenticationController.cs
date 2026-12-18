@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Techora.Identity.DTOs;
 using Techora.Identity.Services;
@@ -35,6 +36,7 @@ public sealed class AuthenticationController : ControllerBase
     [HttpPost("login")]
     [HttpPost("login-initiate")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<LoginInitiateResponse>>> LoginInitiate(
         [FromBody] LoginInitiateRequest request, CancellationToken ct)
     {
@@ -69,6 +71,7 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("login-verify-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<TokenSessionResponse>>> LoginVerifyOtp(
         [FromBody] LoginVerifyOtpRequest request, CancellationToken ct)
     {
@@ -84,6 +87,7 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("login-resend-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<OtpCooldownResponse>>> LoginResendOtp(
         [FromBody] LoginResendOtpRequest request, CancellationToken ct)
     {

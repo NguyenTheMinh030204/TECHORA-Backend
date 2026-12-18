@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Techora.Ordering.DTOs;
 using Techora.Ordering.Services;
 using Techora.Shared.Contracts;
@@ -20,6 +21,7 @@ public sealed class OrdersController : ControllerBase
     public OrdersController(IOrdersService service) => _service = service;
 
     [HttpPost]
+    [EnableRateLimiting("order-checkout")]
     public async Task<ActionResult<ApiResponse<CreateOrderResponseDto>>> CreateOrder(
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         [FromBody] CreateOrderRequest request,

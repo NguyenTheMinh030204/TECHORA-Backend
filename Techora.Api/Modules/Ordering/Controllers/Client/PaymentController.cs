@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Techora.Ordering.DTOs;
 using Techora.Ordering.Services;
 using Techora.Shared.Contracts;
@@ -25,6 +26,7 @@ public sealed class PaymentController : ControllerBase
     }
 
     [HttpPost("create-intent")]
+    [EnableRateLimiting("order-checkout")]
     public async Task<ActionResult<ApiResponse<PaymentIntentResponseDto>>> CreateIntent(
         [FromBody] CreatePaymentIntentRequest request, CancellationToken ct) =>
         Ok(ApiResponse<PaymentIntentResponseDto>.Ok(
