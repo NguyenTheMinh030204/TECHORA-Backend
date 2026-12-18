@@ -38,6 +38,7 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<OrderEntity>
         e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
         e.HasIndex(x => x.OrderCode).IsUnique().HasDatabaseName("idx_orders_order_code");
         e.HasIndex(x => new { x.UserId, x.CreatedAt }).HasDatabaseName("idx_orders_user_created");
+        e.HasIndex(x => new { x.UserId, x.IdempotencyKey }).IsUnique().HasDatabaseName("uk_orders_user_idempotency");
         e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         e.HasOne(x => x.Voucher).WithMany().HasForeignKey(x => x.VoucherId).OnDelete(DeleteBehavior.SetNull);
     }

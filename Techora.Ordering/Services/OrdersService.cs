@@ -9,6 +9,7 @@ using Techora.Ordering.Entities;
 using Techora.Commerce.DTOs;
 using Techora.Commerce.Services;
 using Techora.Ordering.DTOs;
+using Techora.Shared.Caching;
 using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 
@@ -44,35 +45,76 @@ public interface IOrdersService
 public sealed class OrdersService : IOrdersService
 {
     private const int DefaultReservationMinutes = 30;
+    private static readonly TimeSpan IdempotencyLockTtl = TimeSpan.FromSeconds(30);
     private readonly IOrderingDbContext _db;
     private readonly IStockReservationService _stockReservation;
     private readonly IVoucherService _voucherService;
+    private readonly ICacheStore _cache;
 
     public OrdersService(
         IOrderingDbContext db,
         IStockReservationService stockReservation,
-        IVoucherService voucherService)
+        IVoucherService voucherService,
+        ICacheStore cache)
     {
         _db = db;
         _stockReservation = stockReservation;
         _voucherService = voucherService;
+        _cache = cache;
     }
 
     public async Task<CreateOrderResponseDto> CreateOrderAsync(
         long userId, CreateOrderRequest request, string? idempotencyKey, CancellationToken ct)
     {
         var normalizedKey = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey.Trim();
-        if (normalizedKey is not null)
+        if (normalizedKey is null)
         {
-            var existing = await _db.Orders
+            return await CreateOrderCoreAsync(userId, request, null, ct);
+        }
+
+        // Fast-path check for already-committed order before acquiring distributed lock.
+        var existingFast = await _db.Orders
+            .AsNoTracking()
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.UserId == userId && o.IdempotencyKey == normalizedKey, ct);
+        if (existingFast is not null)
+        {
+            return BuildCreateOrderResponse(existingFast, existingFast.Items.Count);
+        }
+
+        var lockKey = $"idem:order:{userId}:{normalizedKey}";
+        var lockToken = Guid.NewGuid().ToString("N");
+        var acquired = await _cache.TryAcquireLockAsync(lockKey, lockToken, IdempotencyLockTtl, ct);
+        if (!acquired)
+        {
+            throw AppException.Conflict(
+                "Yêu cầu đặt hàng với khóa này đang được xử lý, vui lòng không gửi trùng lặp.",
+                "ERR_IDEMPOTENCY_IN_PROGRESS");
+        }
+
+        try
+        {
+            // Re-check inside lock to handle requests that raced right as the previous one committed.
+            var existingInside = await _db.Orders
                 .AsNoTracking()
                 .Include(o => o.Items)
                 .FirstOrDefaultAsync(o => o.UserId == userId && o.IdempotencyKey == normalizedKey, ct);
-            if (existing is not null)
+            if (existingInside is not null)
             {
-                return BuildCreateOrderResponse(existing, existing.Items.Count);
+                return BuildCreateOrderResponse(existingInside, existingInside.Items.Count);
             }
+
+            return await CreateOrderCoreAsync(userId, request, normalizedKey, ct);
         }
+        finally
+        {
+            await _cache.ReleaseLockAsync(lockKey, lockToken, CancellationToken.None);
+        }
+    }
+
+    private async Task<CreateOrderResponseDto> CreateOrderCoreAsync(
+        long userId, CreateOrderRequest request, string? normalizedKey, CancellationToken ct)
+    {
 
         var reqItems = request.Items ?? [];
         if (reqItems.Count == 0)

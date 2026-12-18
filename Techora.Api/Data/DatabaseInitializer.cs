@@ -49,6 +49,7 @@ public static class DatabaseInitializer
         {
             await EnsureLiveChatTablesAsync(db, ct);
             await EnsureUserSearchHistoryTableAsync(db, ct);
+            await EnsureOrderIdempotencyIndexAsync(db, logger, ct);
         }
 
         if (!await db.Users.AnyAsync(ct))
@@ -147,5 +148,23 @@ public static class DatabaseInitializer
                 INDEX idx_user_search_history_recent (user_id, searched_at)
             ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
             """, ct);
+    }
+
+    private static async Task EnsureOrderIdempotencyIndexAsync(TechoraDbContext db, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "CREATE UNIQUE INDEX uk_orders_user_idempotency ON orders (user_id, idempotency_key);",
+                ct);
+        }
+        catch (Exception ex) when (ex.Message.Contains("Duplicate key name", StringComparison.OrdinalIgnoreCase))
+        {
+            // Index already exists on existing database.
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Skipped creating uk_orders_user_idempotency index.");
+        }
     }
 }

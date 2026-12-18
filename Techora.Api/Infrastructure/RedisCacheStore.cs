@@ -12,6 +12,11 @@ public sealed class RedisCacheStore : ICacheStore
     private readonly IConnectionMultiplexer? _redis;
     private readonly ILogger<RedisCacheStore> _logger;
     private readonly ConcurrentDictionary<string, (string Json, DateTimeOffset ExpiresAt)> _fallback = new();
+    private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset ExpiresAt)> _fallbackLocks = new();
+    private readonly object _lockSync = new();
+
+    private const string ReleaseLockLua =
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
 
@@ -103,6 +108,59 @@ public sealed class RedisCacheStore : ICacheStore
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Redis DEL failed.");
+            }
+        }
+    }
+
+    public async Task<bool> TryAcquireLockAsync(string key, string token, TimeSpan ttl, CancellationToken ct = default)
+    {
+        if (_redis is { IsConnected: true })
+        {
+            try
+            {
+                return await _redis.GetDatabase().StringSetAsync(key, token, ttl, When.NotExists);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Redis SET NX lock failed; falling back to in-memory lock.");
+            }
+        }
+
+        lock (_lockSync)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (_fallbackLocks.TryGetValue(key, out var existing) && existing.ExpiresAt > now)
+            {
+                return false;
+            }
+
+            _fallbackLocks[key] = (token, now.Add(ttl));
+            return true;
+        }
+    }
+
+    public async Task ReleaseLockAsync(string key, string token, CancellationToken ct = default)
+    {
+        lock (_lockSync)
+        {
+            if (_fallbackLocks.TryGetValue(key, out var existing) && existing.Token == token)
+            {
+                _fallbackLocks.TryRemove(key, out _);
+            }
+        }
+
+        if (_redis is { IsConnected: true })
+        {
+            try
+            {
+                await _redis.GetDatabase().ScriptEvaluateAsync(
+                    ReleaseLockLua,
+                    keys: [(RedisKey)key],
+                    values: [(RedisValue)token]);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Redis lock release failed.");
             }
         }
     }
