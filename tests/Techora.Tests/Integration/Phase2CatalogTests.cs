@@ -9,6 +9,7 @@ using Techora.Ordering.Entities;
 using Techora.Portal.Entities;
 using Techora.Catalog.DTOs;
 using Techora.Identity.DTOs;
+using Techora.Ordering.DTOs;
 using Techora.Shared.Contracts;
 
 namespace Techora.Tests;
@@ -83,11 +84,56 @@ public sealed class Phase2CatalogTests
             .Content.ReadFromJsonAsync<ApiResponse<ProductListResponseDto>>(JsonOpts);
         Assert.Single(listResp!.Data!.Items);
 
-        // 4. Khách gửi đánh giá; Admin phản hồi rồi ẩn đánh giá đó
+        // 4. Khách chưa mua hàng hoặc đơn chưa giao thì bị chặn đánh giá (403); giao xong mới đánh giá được
+        var unverifiedResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/reviews",
+            new CreateReviewRequest(product.ProductId, null, 5, "Chưa mua nhưng thử đánh giá", null, null));
+        Assert.Equal(HttpStatusCode.Forbidden, unverifiedResp.StatusCode);
+
+        var orderCreateResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/orders",
+            new CreateOrderRequest(
+                "Khách Mua Hàng",
+                "0953333333",
+                "123 Nguyễn Trãi, TP.HCM",
+                PaymentMethod: "COD",
+                ShippingMethod: "standard",
+                ShippingFee: 0m,
+                BuyNow: true,
+                Items: [new OrderItemRequest(product.Variants[0].VariantId, 1)]));
+        Assert.Equal(HttpStatusCode.Created, orderCreateResp.StatusCode);
+        var createdOrder = (await orderCreateResp.Content.ReadFromJsonAsync<ApiResponse<CreateOrderResponseDto>>(JsonOpts))!.Data!;
+
+        var orderDetailResp = await customerClient.GetAsync($"/nextgen/api/v1/orders/{createdOrder.OrderId}");
+        Assert.Equal(HttpStatusCode.OK, orderDetailResp.StatusCode);
+        var orderDetail = (await orderDetailResp.Content.ReadFromJsonAsync<ApiResponse<OrderDetailResponseDto>>(JsonOpts))!.Data!;
+        var orderItemId = orderDetail.Items[0].OrderItemId;
+
+        var pendingOrderRevResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/reviews",
+            new CreateReviewRequest(product.ProductId, orderItemId, 5, "Đơn chưa giao đã đánh giá", null, null));
+        Assert.Equal(HttpStatusCode.Forbidden, pendingOrderRevResp.StatusCode);
+
+        var confirmOrderResp = await staffClient.PostAsJsonAsync(
+            $"/nextgen/api/v1/admin/orders/{createdOrder.OrderId}/confirm",
+            new ConfirmOrderRequest("GHN", "Xác nhận giao"));
+        Assert.Equal(HttpStatusCode.OK, confirmOrderResp.StatusCode);
+        var confirmedOrder = (await confirmOrderResp.Content.ReadFromJsonAsync<ApiResponse<ConfirmOrderResponseDto>>(JsonOpts))!.Data!;
+
+        var packOrderResp = await staffClient.PostAsJsonAsync(
+            $"/nextgen/api/v1/admin/orders/{createdOrder.OrderId}/pack-export",
+            new PackExportOrderRequest("Đóng gói"));
+        Assert.Equal(HttpStatusCode.OK, packOrderResp.StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await staffClient.PutAsJsonAsync(
+            $"/nextgen/api/v1/admin/shipments/{confirmedOrder.ShipmentId}/status",
+            new ShipmentStatusUpdateRequest("IN_TRANSIT", "Đang giao"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await staffClient.PutAsJsonAsync(
+            $"/nextgen/api/v1/admin/shipments/{confirmedOrder.ShipmentId}/status",
+            new ShipmentStatusUpdateRequest("DELIVERED", "Đã giao", CodCollected: true))).StatusCode);
+
         var revResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/reviews",
-            new CreateReviewRequest(product.ProductId, null, 5, "Máy rất đẹp, giao nhanh 2H!", null, null));
+            new CreateReviewRequest(product.ProductId, orderItemId, 5, "Máy rất đẹp, giao nhanh 2H!", null, null));
         Assert.Equal(HttpStatusCode.Created, revResp.StatusCode);
         var review = (await revResp.Content.ReadFromJsonAsync<ApiResponse<ReviewItemDto>>(JsonOpts))!.Data!;
+        Assert.True(review.IsVerifiedPurchase);
 
         var replyResp = await staffClient.PutAsJsonAsync($"/nextgen/api/v1/admin/reviews/{review.ReviewId}/reply",
             new ReplyReviewRequest("TECHORA cảm ơn bạn đã ủng hộ!"));

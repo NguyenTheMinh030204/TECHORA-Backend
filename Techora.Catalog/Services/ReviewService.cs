@@ -22,11 +22,19 @@ public sealed class ReviewService : IReviewService
 {
     private readonly ICatalogDbContext _db;
     private readonly IOrderPurchaseVerifier _purchaseVerifier;
+    private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
+    private readonly IAdminRealtimeNotifier? _adminRealtime;
 
-    public ReviewService(ICatalogDbContext db, IOrderPurchaseVerifier purchaseVerifier)
+    public ReviewService(
+        ICatalogDbContext db,
+        IOrderPurchaseVerifier purchaseVerifier,
+        IStorefrontRealtimeNotifier? storefrontRealtime = null,
+        IAdminRealtimeNotifier? adminRealtime = null)
     {
         _db = db;
         _purchaseVerifier = purchaseVerifier;
+        _storefrontRealtime = storefrontRealtime;
+        _adminRealtime = adminRealtime;
     }
 
     public async Task<ProductReviewsResponseDto> GetProductReviewsAsync(long productId, int page, int size, CancellationToken ct = default)
@@ -63,20 +71,21 @@ public sealed class ReviewService : IReviewService
         if (!await _db.Products.AnyAsync(p => p.ProductId == request.ProductId, ct))
             throw AppException.NotFound("Không tìm thấy sản phẩm.");
 
-        var isVerifiedPurchase = false;
-        if (request.OrderItemId.HasValue)
+        if (!request.OrderItemId.HasValue || request.OrderItemId.Value <= 0)
         {
-            if (await _db.Reviews.AnyAsync(r => r.UserId == userId && r.OrderItemId == request.OrderItemId.Value, ct))
-            {
-                throw AppException.Conflict("Bạn đã đánh giá sản phẩm thuộc đơn hàng này rồi.");
-            }
+            throw AppException.Forbidden("Bạn chỉ có thể đánh giá sản phẩm từ đơn hàng đã giao thành công của mình.");
+        }
 
-            isVerifiedPurchase = await _purchaseVerifier.VerifyDeliveredPurchaseAsync(
-                userId, request.OrderItemId.Value, request.ProductId, ct);
-            if (!isVerifiedPurchase)
-            {
-                throw AppException.Forbidden("Bạn chỉ có thể đánh giá sản phẩm từ đơn hàng đã giao thành công của mình.");
-            }
+        if (await _db.Reviews.AnyAsync(r => r.UserId == userId && r.OrderItemId == request.OrderItemId.Value, ct))
+        {
+            throw AppException.Conflict("Bạn đã đánh giá sản phẩm thuộc đơn hàng này rồi.");
+        }
+
+        var isVerifiedPurchase = await _purchaseVerifier.VerifyDeliveredPurchaseAsync(
+            userId, request.OrderItemId.Value, request.ProductId, ct);
+        if (!isVerifiedPurchase)
+        {
+            throw AppException.Forbidden("Bạn chỉ có thể đánh giá sản phẩm từ đơn hàng đã giao thành công của mình.");
         }
 
         var entity = new ReviewEntity
@@ -108,6 +117,12 @@ public sealed class ReviewService : IReviewService
         var loaded = await _db.Reviews.AsNoTracking()
             .Include(r => r.User).Include(r => r.Product).Include(r => r.Images)
             .FirstAsync(r => r.ReviewId == entity.ReviewId, ct);
+
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("REVIEWS", "CREATED", entity.ProductId, ct);
+        }
+        _adminRealtime?.Publish("REVIEWS", "CREATED", entity.ReviewId.ToString(), $"Có đánh giá mới cho sản phẩm #{entity.ProductId}.");
 
         return MapReview(loaded);
     }
@@ -176,6 +191,10 @@ public sealed class ReviewService : IReviewService
         entity.RepliedAt = DateTime.UtcNow;
         entity.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("REVIEWS", "REPLIED", entity.ProductId, ct);
+        }
         return MapReview(entity);
     }
 
@@ -190,6 +209,10 @@ public sealed class ReviewService : IReviewService
         entity.Status = normalized == "HIDDEN" ? "HIDDEN" : "VISIBLE";
         entity.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("REVIEWS", "VISIBILITY_UPDATED", entity.ProductId, ct);
+        }
         return MapReview(entity);
     }
 
