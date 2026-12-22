@@ -32,6 +32,8 @@ public interface IOrdersService
     Task<ConfirmOrderResponseDto> ConfirmOrderAsync(
         long staffUserId, long orderId, ConfirmOrderRequest request, CancellationToken ct);
     Task<OrderDetailResponseDto> PrepareOrderAsync(long staffUserId, long orderId, CancellationToken ct);
+    Task<OrderDetailResponseDto> PrepareOrderAsync(long staffUserId, long orderId, PrepareOrderRequest? request, CancellationToken ct);
+    Task<List<OrderItemImeiRequirementDto>> GetOrderImeiRequirementsAsync(long orderId, CancellationToken ct);
     Task<PackExportOrderResponseDto> PackAndExportOrderAsync(
         long staffUserId, long orderId, PackExportOrderRequest request, CancellationToken ct);
     Task<OrderDetailResponseDto> ConfirmOrderPaymentAsync(
@@ -52,6 +54,7 @@ public sealed class OrdersService : IOrdersService
     private readonly ICacheStore _cache;
     private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
     private readonly IAdminRealtimeNotifier? _adminRealtime;
+    private readonly IImeiManager? _imeiManager;
 
     public OrdersService(
         IOrderingDbContext db,
@@ -59,7 +62,8 @@ public sealed class OrdersService : IOrdersService
         IVoucherService voucherService,
         ICacheStore cache,
         IStorefrontRealtimeNotifier? storefrontRealtime = null,
-        IAdminRealtimeNotifier? adminRealtime = null)
+        IAdminRealtimeNotifier? adminRealtime = null,
+        IImeiManager? imeiManager = null)
     {
         _db = db;
         _stockReservation = stockReservation;
@@ -67,6 +71,7 @@ public sealed class OrdersService : IOrdersService
         _cache = cache;
         _storefrontRealtime = storefrontRealtime;
         _adminRealtime = adminRealtime;
+        _imeiManager = imeiManager;
     }
 
     public async Task<CreateOrderResponseDto> CreateOrderAsync(
@@ -461,6 +466,10 @@ public sealed class OrdersService : IOrdersService
         await _db.SaveChangesAsync(ct);
 
         var stockReleased = await _stockReservation.ReleaseStockForOrderAsync(order.OrderId, reason, ct);
+        if (_imeiManager is not null)
+        {
+            await _imeiManager.ReleaseImeisForOrderAsync(order.OrderId, requesterUserId, reason, ct);
+        }
         if (order.VoucherId.HasValue)
         {
             await _voucherService.DecrementUsageIfPossibleAsync(order.VoucherId.Value, now, ct);
@@ -664,7 +673,11 @@ public sealed class OrdersService : IOrdersService
             OrderStateMachine.FormatIsoUtc(now));
     }
 
-    public async Task<OrderDetailResponseDto> PrepareOrderAsync(long staffUserId, long orderId, CancellationToken ct)
+    public Task<OrderDetailResponseDto> PrepareOrderAsync(long staffUserId, long orderId, CancellationToken ct) =>
+        PrepareOrderAsync(staffUserId, orderId, null, ct);
+
+    public async Task<OrderDetailResponseDto> PrepareOrderAsync(
+        long staffUserId, long orderId, PrepareOrderRequest? request, CancellationToken ct)
     {
         var order = await _db.Orders
             .Include(o => o.Shipments)
@@ -672,7 +685,33 @@ public sealed class OrdersService : IOrdersService
             ?? throw AppException.NotFound("Không tìm thấy đơn hàng!", "ERR_ORDER_NOT_FOUND");
 
         var now = DateTime.UtcNow;
-        OrderStateMachine.TransitionOrder(_db, order, "PREPARING", staffUserId, "Đang chuẩn bị đóng gói hàng", now);
+        OrderStateMachine.TransitionOrder(
+            _db,
+            order,
+            "PREPARING",
+            staffUserId,
+            string.IsNullOrWhiteSpace(request?.Note) ? "Đang chuẩn bị đóng gói hàng" : request.Note.Trim(),
+            now);
+
+        if (request?.ItemImeis is { Count: > 0 } && _imeiManager is not null)
+        {
+            var orderItems = await _db.OrderItems
+                .AsNoTracking()
+                .Where(i => i.OrderId == order.OrderId)
+                .ToListAsync(ct);
+
+            var imeiMap = request.ItemImeis
+                .GroupBy(x => x.VariantId)
+                .ToDictionary(g => g.Key, g => g.SelectMany(x => x.ImeiCodes ?? []).ToList());
+
+            var assignments = orderItems.Select(oi => new OrderImeiAssignment(
+                oi.OrderItemId,
+                oi.VariantId,
+                oi.Quantity,
+                imeiMap.TryGetValue(oi.VariantId, out var codes) ? codes : null)).ToList();
+
+            await _imeiManager.AssignImeisForOrderAsync(order.OrderId, assignments, staffUserId, ct);
+        }
 
         if (order.Shipments.Count == 0)
         {
@@ -698,6 +737,36 @@ public sealed class OrdersService : IOrdersService
         return await BuildOrderDetailDtoAsync(order, ct);
     }
 
+    public async Task<List<OrderItemImeiRequirementDto>> GetOrderImeiRequirementsAsync(long orderId, CancellationToken ct)
+    {
+        var items = await _db.OrderItems
+            .AsNoTracking()
+            .Include(i => i.Variant)
+                .ThenInclude(v => v.Product)
+            .Where(i => i.OrderId == orderId)
+            .ToListAsync(ct);
+
+        if (items.Count == 0) return [];
+
+        var variantIds = items.Select(i => i.VariantId).Distinct().ToList();
+        var availableMap = _imeiManager is not null
+            ? await _imeiManager.GetAvailableImeisByVariantsAsync(variantIds, 100, ct)
+            : new Dictionary<long, List<string>>();
+        var assignedMap = _imeiManager is not null
+            ? await _imeiManager.GetOrderItemImeisAsync(orderId, ct)
+            : new Dictionary<long, List<string>>();
+
+        return items.Select(i => new OrderItemImeiRequirementDto(
+            i.OrderItemId,
+            i.VariantId,
+            i.ProductNameSnapshot,
+            i.SkuSnapshot,
+            i.Quantity,
+            i.Variant.Product.TrackImei,
+            assignedMap.TryGetValue(i.OrderItemId, out var assigned) ? assigned : [],
+            availableMap.TryGetValue(i.VariantId, out var avail) ? avail : [])).ToList();
+    }
+
     public async Task<PackExportOrderResponseDto> PackAndExportOrderAsync(
         long staffUserId, long orderId, PackExportOrderRequest request, CancellationToken ct)
     {
@@ -715,6 +784,26 @@ public sealed class OrdersService : IOrdersService
 
         var exportedItems = await _stockReservation.ExportStockForOrderAsync(
             order.OrderId, staffUserId, request.Note ?? $"Xuất kho MB03 cho đơn {order.OrderCode}", ct);
+
+        if (_imeiManager is not null)
+        {
+            var orderItems = await _db.OrderItems
+                .AsNoTracking()
+                .Where(i => i.OrderId == order.OrderId)
+                .ToListAsync(ct);
+
+            var imeiMap = (request.ItemImeis ?? [])
+                .GroupBy(x => x.VariantId)
+                .ToDictionary(g => g.Key, g => g.SelectMany(x => x.ImeiCodes ?? []).ToList());
+
+            var assignments = orderItems.Select(oi => new OrderImeiAssignment(
+                oi.OrderItemId,
+                oi.VariantId,
+                oi.Quantity,
+                imeiMap.TryGetValue(oi.VariantId, out var codes) ? codes : null)).ToList();
+
+            await _imeiManager.AssignImeisForOrderAsync(order.OrderId, assignments, staffUserId, ct);
+        }
 
         var now = DateTime.UtcNow;
         OrderStateMachine.TransitionOrder(_db, order, "PICKED_UP", staffUserId, request.Note ?? "Đã đóng gói & xuất kho MB03", now);
@@ -948,6 +1037,10 @@ public sealed class OrdersService : IOrdersService
             remaining = Math.Max(0, (long)(exp - DateTime.UtcNow).TotalSeconds);
         }
 
+        var itemImeis = _imeiManager is not null
+            ? await _imeiManager.GetOrderItemImeisAsync(order.OrderId, ct)
+            : new Dictionary<long, List<string>>();
+
         return new OrderDetailResponseDto(
             order.OrderId,
             order.OrderCode,
@@ -992,7 +1085,8 @@ public sealed class OrdersService : IOrdersService
                 i.ImageUrl,
                 i.Price,
                 i.Quantity,
-                i.TotalPrice)).ToList(),
+                i.TotalPrice,
+                itemImeis.TryGetValue(i.OrderItemId, out var imeiCodes) && imeiCodes.Count > 0 ? imeiCodes : null)).ToList(),
             history.Select(h => new OrderStatusHistoryResponseDto(
                 h.HistoryId,
                 h.PreviousStatus,

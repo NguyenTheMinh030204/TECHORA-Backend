@@ -28,17 +28,20 @@ public sealed class ShipmentService : IShipmentService
     private readonly IStockReservationService _stockReservation;
     private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
     private readonly IAdminRealtimeNotifier? _adminRealtime;
+    private readonly IImeiManager? _imeiManager;
 
     public ShipmentService(
         IOrderingDbContext db,
         IStockReservationService stockReservation,
         IStorefrontRealtimeNotifier? storefrontRealtime = null,
-        IAdminRealtimeNotifier? adminRealtime = null)
+        IAdminRealtimeNotifier? adminRealtime = null,
+        IImeiManager? imeiManager = null)
     {
         _db = db;
         _stockReservation = stockReservation;
         _storefrontRealtime = storefrontRealtime;
         _adminRealtime = adminRealtime;
+        _imeiManager = imeiManager;
     }
 
     public async Task<ShipmentTrackResponseDto> TrackShipmentAsync(string trackingCode, string? phone, CancellationToken ct)
@@ -137,6 +140,11 @@ public sealed class ShipmentService : IShipmentService
             .Take(safeSize)
             .ToListAsync(ct);
 
+        var orderIds = rows.Select(s => s.OrderId).Distinct().ToList();
+        var imeiByOrder = _imeiManager is not null && orderIds.Count > 0
+            ? await _imeiManager.GetOrderImeisBatchAsync(orderIds, ct)
+            : new Dictionary<long, List<string>>();
+
         var items = rows.Select(s => new AdminShipmentItemResponseDto(
             s.ShipmentId,
             s.OrderId,
@@ -153,7 +161,8 @@ public sealed class ShipmentService : IShipmentService
             OrderStateMachine.FormatIsoUtc(s.ShippedAt),
             OrderStateMachine.FormatIsoUtc(s.DeliveredAt),
             s.FailReason,
-            OrderStateMachine.FormatIsoUtc(s.CreatedAt))).ToList();
+            OrderStateMachine.FormatIsoUtc(s.CreatedAt),
+            imeiByOrder.TryGetValue(s.OrderId, out var codes) && codes.Count > 0 ? codes : null)).ToList();
 
         return PageResponse<AdminShipmentItemResponseDto>.Of(items, safePage, safeSize, total);
     }
@@ -217,6 +226,10 @@ public sealed class ShipmentService : IShipmentService
                     item.Variant.Product.SoldCount += item.Quantity;
                 }
                 OrderStateMachine.TransitionOrder(_db, order, "COMPLETED", staffUserId, request.Note ?? "Giao hàng thành công", now);
+                if (_imeiManager is not null)
+                {
+                    await _imeiManager.ActivateWarrantyForOrderAsync(order.OrderId, now, ct);
+                }
                 break;
 
             case "FAILED_DELIVERY":
@@ -226,6 +239,10 @@ public sealed class ShipmentService : IShipmentService
 
             case "CANCELLED":
                 await _stockReservation.ReleaseStockForOrderAsync(order.OrderId, request.Note ?? "Hủy vận đơn", ct);
+                if (_imeiManager is not null)
+                {
+                    await _imeiManager.ReleaseImeisForOrderAsync(order.OrderId, staffUserId, request.Note ?? "Hủy vận đơn", ct);
+                }
                 OrderStateMachine.TransitionOrder(_db, order, "CANCELLED", staffUserId, request.Note ?? "Hủy vận đơn", now);
                 break;
         }

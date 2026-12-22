@@ -44,7 +44,27 @@ public sealed record ConfirmOrderRequest(
     string? Carrier,
     string? Note = null);
 
-public sealed record PackExportOrderRequest(string? Note = null);
+public sealed record PackExportItemImeiRequest(
+    long VariantId,
+    List<string> ImeiCodes);
+
+public sealed record PrepareOrderRequest(
+    string? Note = null,
+    List<PackExportItemImeiRequest>? ItemImeis = null);
+
+public sealed record OrderItemImeiRequirementDto(
+    long OrderItemId,
+    long VariantId,
+    string ProductName,
+    string Sku,
+    int Quantity,
+    bool TrackImei,
+    List<string> AssignedImeis,
+    List<string> AvailableImeis);
+
+public sealed record PackExportOrderRequest(
+    string? Note = null,
+    List<PackExportItemImeiRequest>? ItemImeis = null);
 
 public sealed record ResolveRefundRequest(
     bool? Approved = true,
@@ -77,7 +97,8 @@ public sealed record OrderItemResponseDto(
     string? ImageUrl,
     decimal UnitPrice,
     int Quantity,
-    decimal LineTotal);
+    decimal LineTotal,
+    List<string>? ImeiCodes = null);
 
 public sealed record OrderStatusHistoryResponseDto(
     long HistoryId,

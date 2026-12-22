@@ -44,12 +44,18 @@ public sealed class AdminOrdersController : ControllerBase
             resp));
     }
 
+    [HttpGet("{id:long}/imei-requirements")]
+    public async Task<ActionResult<ApiResponse<List<OrderItemImeiRequirementDto>>>> GetOrderImeiRequirements(
+        long id, CancellationToken ct) =>
+        Ok(ApiResponse<List<OrderItemImeiRequirementDto>>.Ok(
+            await _service.GetOrderImeiRequirementsAsync(id, ct)));
+
     [HttpPost("{id:long}/prepare")]
     public async Task<ActionResult<ApiResponse<OrderDetailResponseDto>>> PrepareOrder(
-        long id, CancellationToken ct) =>
+        long id, [FromBody] PrepareOrderRequest? request, CancellationToken ct) =>
         Ok(ApiResponse<OrderDetailResponseDto>.Ok(
             "Đã chuyển đơn hàng sang trạng thái Đang chuẩn bị hàng và đẩy sang Vận đơn!",
-            await _service.PrepareOrderAsync(GetUserId(), id, ct)));
+            await _service.PrepareOrderAsync(GetUserId(), id, request, ct)));
 
     [HttpPost("{id:long}/pack-export")]
     public async Task<ActionResult<ApiResponse<PackExportOrderResponseDto>>> PackExportOrder(

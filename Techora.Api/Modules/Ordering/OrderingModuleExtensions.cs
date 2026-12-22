@@ -19,6 +19,7 @@ public static class OrderingModuleExtensions
         services.AddScoped<IShipmentService, ShipmentService>();
         services.AddScoped<IReturnService, ReturnService>();
         services.AddScoped<IOrderPurchaseVerifier, OrderPurchaseVerifier>();
+        services.AddScoped<IOrderCodeLookup, OrderCodeLookup>();
 
         services.AddScoped<IOrderExpirationProcessor, OrderExpirationProcessor>();
         services.AddScoped<IOutboxEventDispatcher, InProcessOutboxEventDispatcher>();

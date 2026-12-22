@@ -30,17 +30,20 @@ public sealed class ReturnService : IReturnService
     private readonly IStockReservationService _stockReservation;
     private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
     private readonly IAdminRealtimeNotifier? _adminRealtime;
+    private readonly IImeiManager? _imeiManager;
 
     public ReturnService(
         IOrderingDbContext db,
         IStockReservationService stockReservation,
         IStorefrontRealtimeNotifier? storefrontRealtime = null,
-        IAdminRealtimeNotifier? adminRealtime = null)
+        IAdminRealtimeNotifier? adminRealtime = null,
+        IImeiManager? imeiManager = null)
     {
         _db = db;
         _stockReservation = stockReservation;
         _storefrontRealtime = storefrontRealtime;
         _adminRealtime = adminRealtime;
+        _imeiManager = imeiManager;
     }
 
     public async Task<List<AdminReturnItemResponseDto>> GetMyReturnsAsync(long userId, CancellationToken ct)
@@ -260,6 +263,11 @@ public sealed class ReturnService : IReturnService
                         qtyBefore = updatedBefore.Value;
                         restockedCount++;
                     }
+                }
+                if (_imeiManager is not null)
+                {
+                    await _imeiManager.HandleReturnImeisAsync(
+                        ret.OrderId, ri.VariantId, ri.Quantity, ri.Intact, staffUserId, ret.InspectionResult, ct);
                 }
 
                 _db.InventoryTransactions.Add(new InventoryTransactionEntity

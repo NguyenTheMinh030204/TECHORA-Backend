@@ -144,7 +144,8 @@ public sealed record AdminShipmentItemResponseDto(
     string? ShippedAt,
     string? DeliveredAt,
     string? FailReason,
-    string CreatedAt);
+    string CreatedAt,
+    List<string>? ImeiCodes = null);
 
 public sealed record ShipmentStatusSyncResponseDto(
     long ShipmentId,
