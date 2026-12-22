@@ -52,7 +52,8 @@ public static class DatabaseInitializer
             await EnsureOrderIdempotencyIndexAsync(db, logger, ct);
         }
 
-        if (!await db.Users.AnyAsync(ct))
+        // Chỉ seed tài khoản mẫu ở Development để tránh tạo sẵn mật khẩu mặc định trên Production.
+        if (environment.IsDevelopment() && !await db.Users.AnyAsync(ct))
         {
             var now = DateTime.UtcNow;
             var hash = BCrypt.Net.BCrypt.HashPassword("Techora@123");

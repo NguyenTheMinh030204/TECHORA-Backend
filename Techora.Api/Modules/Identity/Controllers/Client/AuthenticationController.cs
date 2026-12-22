@@ -56,6 +56,7 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("google")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<TokenSessionResponse>>> GoogleLogin(
         [FromBody] GoogleLoginRequest request, CancellationToken ct)
     {
@@ -97,6 +98,7 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("register-initiate")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<RegisterInitiateResponse>>> RegisterInitiate(
         [FromBody] RegisterInitiateRequest request, CancellationToken ct)
     {
@@ -106,6 +108,7 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("register-verify-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<TokenSessionResponse>>> RegisterVerifyOtp(
         [FromBody] RegisterVerifyOtpRequest request, CancellationToken ct)
     {
@@ -121,6 +124,7 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("register-resend-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<OtpCooldownResponse>>> RegisterResendOtp(
         [FromBody] RegisterResendOtpRequest request, CancellationToken ct)
     {
@@ -130,15 +134,17 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("forgot-password")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<ForgotPasswordResponse>>> ForgotPassword(
         [FromBody] ForgotPasswordRequest request, CancellationToken ct)
     {
         var result = await _authService.ForgotPasswordAsync(request, ct);
-        return Ok(ApiResponse<ForgotPasswordResponse>.Ok("Mã OTP khôi phục mật khẩu đã được gửi.", result));
+        return Ok(ApiResponse<ForgotPasswordResponse>.Ok("Nếu tài khoản tồn tại, mã OTP khôi phục mật khẩu đã được gửi.", result));
     }
 
     [HttpPost("reset-password")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<object>>> ResetPassword(
         [FromBody] ResetPasswordRequest request, CancellationToken ct)
     {
@@ -148,6 +154,7 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("forgot-resend-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<OtpCooldownResponse>>> ForgotResendOtp(
         [FromBody] ForgotResendOtpRequest request, CancellationToken ct)
     {
@@ -157,6 +164,7 @@ public sealed class AuthenticationController : ControllerBase
 
     [HttpPost("refresh-token")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<RefreshTokenResponse>>> RefreshToken(
         [FromBody] RefreshTokenRequest? request, CancellationToken ct)
     {

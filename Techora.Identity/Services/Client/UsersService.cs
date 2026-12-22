@@ -38,7 +38,16 @@ public sealed class UsersService : IUsersService
     private readonly IOtpSender _otpSender;
     private readonly AuthOptions _authOptions;
 
-    private sealed record ProfileUpdateOtpSession(long UserId, string FullName, string Phone, string Email, string OtpCode, int Attempts, DateTimeOffset CooldownUntil);
+    private sealed record ProfileUpdateOtpSession(
+        long UserId,
+        string FullName,
+        string Phone,
+        string Email,
+        string TargetEmail,
+        string OtpCode,
+        int Attempts,
+        DateTimeOffset CooldownUntil,
+        DateTimeOffset ExpiresAt);
 
     public UsersService(IIdentityDbContext db, ICacheStore cache, IOtpSender otpSender, IOptions<AuthOptions> authOptions)
     {
@@ -79,22 +88,27 @@ public sealed class UsersService : IUsersService
 
         var otp = UserMapping.GenerateSixDigitOtp();
         var sessionToken = Guid.NewGuid().ToString("N");
+        // Nếu đổi email thì phải gửi OTP về địa chỉ mới để xác thực quyền sở hữu.
+        var targetEmail = !string.Equals(email, user.Email, StringComparison.OrdinalIgnoreCase) ? email : user.Email;
+        var now = DateTimeOffset.UtcNow;
 
         var session = new ProfileUpdateOtpSession(
             userId,
             request.FullName.Trim(),
             phone,
             email,
+            targetEmail,
             otp,
             0,
-            DateTimeOffset.UtcNow.AddSeconds(_authOptions.OtpCooldownSeconds));
+            now.AddSeconds(_authOptions.OtpCooldownSeconds),
+            now.AddSeconds(_authOptions.OtpTtlSeconds));
 
         await _cache.SetAsync(ProfileOtpKey(sessionToken), session, TimeSpan.FromSeconds(_authOptions.OtpTtlSeconds), ct);
-        await _otpSender.SendEmailOtpAsync(user.Email, "TECHORA - Xác nhận cập nhật hồ sơ", otp, ct);
+        await _otpSender.SendEmailOtpAsync(targetEmail, "TECHORA - Xác nhận cập nhật hồ sơ", otp, ct);
 
         return new ProfileUpdateOtpResponse(
             sessionToken,
-            UserMapping.MaskEmail(user.Email),
+            UserMapping.MaskEmail(targetEmail),
             _authOptions.OtpTtlSeconds,
             _authOptions.OtpCooldownSeconds);
     }
@@ -102,50 +116,76 @@ public sealed class UsersService : IUsersService
     public async Task<UserProfileResponse> ConfirmProfileUpdateAsync(long userId, ProfileUpdateConfirmRequest request, CancellationToken ct = default)
     {
         var key = ProfileOtpKey(request.OtpSessionToken);
-        var session = await _cache.GetAsync<ProfileUpdateOtpSession>(key, ct)
-            ?? throw AppException.BadRequest("Phiên xác thực OTP đã hết hạn hoặc không hợp lệ.");
-
-        if (session.UserId != userId)
+        var lockKey = $"techora:lock:{key}";
+        var lockToken = Guid.NewGuid().ToString("N");
+        if (!await _cache.TryAcquireLockAsync(lockKey, lockToken, TimeSpan.FromSeconds(5), ct))
         {
-            throw AppException.Forbidden("Phiên xác thực không thuộc về tài khoản hiện tại.");
+            throw AppException.TooManyRequests("Yêu cầu xác nhận hồ sơ đang được xử lý. Vui lòng thử lại.");
         }
 
-        if (!string.Equals(session.OtpCode, request.OtpCode.Trim(), StringComparison.Ordinal))
+        try
         {
-            var nextAttempts = session.Attempts + 1;
-            if (nextAttempts >= _authOptions.OtpMaxAttempts)
+            var session = await _cache.GetAsync<ProfileUpdateOtpSession>(key, ct)
+                ?? throw AppException.BadRequest("Phiên xác thực OTP đã hết hạn hoặc không hợp lệ.");
+
+            if (session.UserId != userId)
             {
-                await _cache.RemoveAsync(key, ct);
-                throw AppException.TooManyRequests("Nhập sai OTP quá số lần cho phép.");
+                throw AppException.Forbidden("Phiên xác thực không thuộc về tài khoản hiện tại.");
             }
-            await _cache.SetAsync(key, session with { Attempts = nextAttempts }, TimeSpan.FromSeconds(_authOptions.OtpTtlSeconds), ct);
-            throw AppException.BadRequest("Mã xác thực OTP không chính xác.", "INVALID_OTP");
+
+            if (!string.Equals(session.OtpCode, request.OtpCode.Trim(), StringComparison.Ordinal))
+            {
+                var nextAttempts = session.Attempts + 1;
+                var remainingTtl = session.ExpiresAt - DateTimeOffset.UtcNow;
+                if (nextAttempts >= _authOptions.OtpMaxAttempts || remainingTtl <= TimeSpan.Zero)
+                {
+                    await _cache.RemoveAsync(key, ct);
+                    throw AppException.TooManyRequests("Nhập sai OTP quá số lần cho phép.");
+                }
+                await _cache.SetAsync(key, session with { Attempts = nextAttempts }, remainingTtl, ct);
+                throw AppException.BadRequest("Mã xác thực OTP không chính xác.", "INVALID_OTP");
+            }
+
+            if (await _db.Users.AnyAsync(u => u.UserId != userId && u.Email.ToLower() == session.Email, ct))
+            {
+                throw AppException.Conflict("Email này đã được sử dụng bởi tài khoản khác.");
+            }
+
+            if (await _db.Users.AnyAsync(u => u.UserId != userId && u.Phone == session.Phone, ct))
+            {
+                throw AppException.Conflict("Số điện thoại này đã được sử dụng bởi tài khoản khác.");
+            }
+
+            await _cache.RemoveAsync(key, ct);
+
+            var user = await _db.Users
+                .Include(u => u.Addresses)
+                .FirstOrDefaultAsync(u => u.UserId == userId, ct)
+                ?? throw AppException.NotFound("Không tìm thấy tài khoản.");
+
+            var oldSnapshot = $"{user.FullName} | {user.Email} | {user.Phone}";
+            user.FullName = session.FullName;
+            user.Email = session.Email;
+            user.Phone = session.Phone;
+
+            _db.AuditLogs.Add(new AuditLogEntity
+            {
+                UserId = user.UserId,
+                Action = "UPDATE_PROFILE",
+                EntityName = "USER",
+                EntityId = user.UserId.ToString(),
+                OldValue = oldSnapshot,
+                NewValue = $"{user.FullName} | {user.Email} | {user.Phone}"
+            });
+
+            await _db.SaveChangesAsync(ct);
+
+            return UserMapping.ToProfileResponse(user, user.Addresses);
         }
-
-        var user = await _db.Users
-            .Include(u => u.Addresses)
-            .FirstOrDefaultAsync(u => u.UserId == userId, ct)
-            ?? throw AppException.NotFound("Không tìm thấy tài khoản.");
-
-        var oldSnapshot = $"{user.FullName} | {user.Email} | {user.Phone}";
-        user.FullName = session.FullName;
-        user.Email = session.Email;
-        user.Phone = session.Phone;
-
-        _db.AuditLogs.Add(new AuditLogEntity
+        finally
         {
-            UserId = user.UserId,
-            Action = "UPDATE_PROFILE",
-            EntityName = "USER",
-            EntityId = user.UserId.ToString(),
-            OldValue = oldSnapshot,
-            NewValue = $"{user.FullName} | {user.Email} | {user.Phone}"
-        });
-
-        await _db.SaveChangesAsync(ct);
-        await _cache.RemoveAsync(key, ct);
-
-        return UserMapping.ToProfileResponse(user, user.Addresses);
+            await _cache.ReleaseLockAsync(lockKey, lockToken, ct);
+        }
     }
 
     public async Task<ProfileUpdateOtpResponse> ResendProfileUpdateOtpAsync(long userId, ProfileResendOtpRequest request, CancellationToken ct = default)
@@ -165,17 +205,21 @@ public sealed class UsersService : IUsersService
             throw AppException.TooManyRequests($"Vui lòng chờ {remaining} giây trước khi gửi lại mã OTP.");
         }
 
-        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == userId, ct)
-            ?? throw AppException.NotFound("Không tìm thấy tài khoản.");
-
         var otp = UserMapping.GenerateSixDigitOtp();
-        var updated = session with { OtpCode = otp, Attempts = 0, CooldownUntil = DateTimeOffset.UtcNow.AddSeconds(_authOptions.OtpCooldownSeconds) };
+        var now = DateTimeOffset.UtcNow;
+        var updated = session with
+        {
+            OtpCode = otp,
+            Attempts = 0,
+            CooldownUntil = now.AddSeconds(_authOptions.OtpCooldownSeconds),
+            ExpiresAt = now.AddSeconds(_authOptions.OtpTtlSeconds)
+        };
         await _cache.SetAsync(key, updated, TimeSpan.FromSeconds(_authOptions.OtpTtlSeconds), ct);
-        await _otpSender.SendEmailOtpAsync(user.Email, "TECHORA - Mã OTP cập nhật hồ sơ mới", otp, ct);
+        await _otpSender.SendEmailOtpAsync(session.TargetEmail, "TECHORA - Mã OTP cập nhật hồ sơ mới", otp, ct);
 
         return new ProfileUpdateOtpResponse(
             request.OtpSessionToken,
-            UserMapping.MaskEmail(user.Email),
+            UserMapping.MaskEmail(session.TargetEmail),
             _authOptions.OtpTtlSeconds,
             _authOptions.OtpCooldownSeconds);
     }

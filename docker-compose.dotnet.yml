@@ -82,7 +82,7 @@ services:
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: "Server=techora-mysql;Port=3306;Database=${TECHORA_DB_NAME:-Techora};User=root;Password=${DB_PASSWORD:-techora123};"
       Redis__ConnectionString: "techora-redis:6379,password=${REDIS_PASSWORD:-techora123},abortConnect=false"
-      Jwt__SecretKey: ${JWT_SECRET_KEY:-TECHORA_DEV_ONLY_REPLACE_WITH_ENV_SECRET_KEY_MIN_64_CHARS_2026!}
+      Jwt__SecretKey: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
       Jwt__AccessExpirationSeconds: ${JWT_ACCESS_EXPIRATION:-1800}
       Jwt__RefreshExpirationSeconds: ${JWT_REFRESH_EXPIRATION:-604800}
       Auth__LoginOtpRequired: ${AUTH_LOGIN_OTP_REQUIRED:-false}

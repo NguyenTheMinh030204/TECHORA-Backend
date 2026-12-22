@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.RateLimiting;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -188,9 +189,16 @@ builder.Services.AddCors(opt =>
 
 // Cấu hình JWT Bearer, kiểm tra kỹ loại token, blacklist, trạng thái khóa tài khoản và tokenVersion
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
+const string devJwtPlaceholder = "TECHORA_DEV_ONLY_REPLACE_WITH_ENV_SECRET_KEY_MIN_64_CHARS_2026!";
 if (string.IsNullOrWhiteSpace(jwtOptions.SecretKey) || jwtOptions.SecretKey.Length < 32)
 {
     throw new InvalidOperationException("Jwt:SecretKey must be configured and at least 32 characters.");
+}
+if (!builder.Environment.IsDevelopment()
+    && !builder.Environment.IsEnvironment("Testing")
+    && string.Equals(jwtOptions.SecretKey, devJwtPlaceholder, StringComparison.Ordinal))
+{
+    throw new InvalidOperationException("Jwt:SecretKey cannot use the development placeholder outside Development/Testing.");
 }
 
 var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SecretKey));
@@ -286,6 +294,11 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
+builder.Services.Configure<ForwardedHeadersOptions>(opt =>
+{
+    opt.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+});
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -306,9 +319,9 @@ builder.Services.AddRateLimiter(options =>
             ct);
     };
 
+    // Chỉ dùng RemoteIpAddress đã được ForwardedHeadersMiddleware xác thực để tránh giả mạo X-Forwarded-For.
     static string ResolveClientIp(HttpContext http) =>
-        http.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
-        ?? http.Connection.RemoteIpAddress?.ToString()
+        http.Connection.RemoteIpAddress?.ToString()
         ?? "unknown";
 
     static RateLimitingOptions GetRateLimitOptions(HttpContext http) =>
@@ -380,6 +393,7 @@ if (app.Environment.IsDevelopment())
     });
 }
 
+app.UseForwardedHeaders();
 app.UseCors("TechoraCors");
 app.UseAuthentication();
 app.UseRateLimiter();

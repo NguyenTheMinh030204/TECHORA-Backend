@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Minio;
@@ -13,13 +14,25 @@ namespace Techora.Api.Infrastructure;
 
 public sealed class MinioStorageService : IStorageService
 {
+    // Không cho phép image/svg+xml để tránh Stored XSS khi phục vụ trực tiếp từ MinIO.
     private static readonly HashSet<string> AllowedMimeTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml"
+        "image/jpeg", "image/png", "image/webp", "image/gif"
+    };
+
+    private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".gif"
+    };
+
+    private static readonly HashSet<string> AllowedStorageTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PRODUCTS", "BRANDS", "REVIEWS", "BANNERS", "AVATARS"
     };
 
     private readonly MinioOptions _options;
     private readonly ICacheStore _cache;
+    private readonly IHostEnvironment _environment;
     private readonly ILogger<MinioStorageService> _logger;
     private readonly IMinioClient _minioClient;
     private readonly IMinioClient _presignClient;
@@ -32,10 +45,15 @@ public sealed class MinioStorageService : IStorageService
         string ContentType,
         long FileSize);
 
-    public MinioStorageService(IOptions<MinioOptions> options, ICacheStore cache, ILogger<MinioStorageService> logger)
+    public MinioStorageService(
+        IOptions<MinioOptions> options,
+        ICacheStore cache,
+        IHostEnvironment environment,
+        ILogger<MinioStorageService> logger)
     {
         _options = options.Value;
         _cache = cache;
+        _environment = environment;
         _logger = logger;
 
         var uri = new Uri(_options.Endpoint);
@@ -45,7 +63,7 @@ public sealed class MinioStorageService : IStorageService
             .WithSSL(uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
             .Build();
 
-        // Sign presigned URLs against PublicEndpoint so the browser's Host header matches X-Amz-SignedHeaders=host.
+        // Ký presigned URL theo PublicEndpoint để Host header từ trình duyệt khớp chữ ký.
         var publicRaw = string.IsNullOrWhiteSpace(_options.PublicEndpoint) ? _options.Endpoint : _options.PublicEndpoint;
         var publicUri = new Uri(publicRaw);
         _presignClient = new MinioClient()
@@ -62,7 +80,8 @@ public sealed class MinioStorageService : IStorageService
             throw AppException.BadRequest("Số lượng tệp tải lên phải từ 1 đến 10.");
         }
 
-        var bucket = ResolveBucket(request.StorageType);
+        var normalizedType = NormalizeStorageType(request.StorageType);
+        var bucket = ResolveBucket(normalizedType);
         var expirySeconds = Math.Max(60, _options.PresignedUploadExpiryMinutes * 60);
         var expiresAt = DateTimeOffset.UtcNow.AddSeconds(expirySeconds);
         var results = new List<StoragePresignedUploadItemDto>(request.Files.Count);
@@ -75,14 +94,14 @@ public sealed class MinioStorageService : IStorageService
                 throw AppException.BadRequest($"Định dạng ảnh không được hỗ trợ: {file.ContentType}");
             }
 
+            var safeFileName = SanitizeImageFileName(file.FileName);
             if (file.FileSize <= 0 || file.FileSize > _options.MaxFileSizeBytes)
             {
                 throw AppException.BadRequest($"Dung lượng tệp {file.FileName} vượt quá giới hạn cho phép.");
             }
 
             var uploadId = Guid.NewGuid().ToString("N");
-            var safeFileName = Path.GetFileName(file.FileName).Replace(' ', '-');
-            var objectKey = $"{request.StorageType.ToLowerInvariant()}/{DateTime.UtcNow:yyyy/MM}/{uploadId}-{safeFileName}";
+            var objectKey = $"{normalizedType.ToLowerInvariant()}/{DateTime.UtcNow:yyyy/MM}/{uploadId}-{safeFileName}";
 
             string uploadUrl;
             try
@@ -129,6 +148,31 @@ public sealed class MinioStorageService : IStorageService
             throw AppException.BadRequest("ObjectKey không khớp với phiên tải lên.");
         }
 
+        // Môi trường Testing chạy InMemory không có MinIO server thật nên bỏ qua kiểm tra object vật lý.
+        if (!_environment.IsEnvironment("Testing"))
+        {
+            try
+            {
+                var stat = await _minioClient.StatObjectAsync(new StatObjectArgs()
+                    .WithBucket(session.Bucket)
+                    .WithObject(session.ObjectKey), ct);
+
+                if (stat.Size <= 0 || stat.Size > _options.MaxFileSizeBytes)
+                {
+                    throw AppException.BadRequest("Dung lượng tệp đã tải lên không hợp lệ.");
+                }
+            }
+            catch (AppException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "ConfirmUpload failed to verify object {ObjectKey} in bucket {Bucket}", session.ObjectKey, session.Bucket);
+                throw AppException.BadRequest("Tệp ảnh chưa được tải lên MinIO hoặc không hợp lệ.");
+            }
+        }
+
         var publicUrl = $"{_options.PublicEndpoint.TrimEnd('/')}/{session.Bucket}/{session.ObjectKey}";
         await _cache.RemoveAsync(key, ct);
 
@@ -164,15 +208,21 @@ public sealed class MinioStorageService : IStorageService
             throw AppException.BadRequest($"Định dạng ảnh không được hỗ trợ: {file.ContentType}");
         }
 
-        var bucket = ResolveBucket(string.IsNullOrWhiteSpace(storageType) ? "REVIEWS" : storageType);
+        var safeFileName = SanitizeImageFileName(file.FileName);
+        var normalizedType = NormalizeStorageType(string.IsNullOrWhiteSpace(storageType) ? "REVIEWS" : storageType);
+        var bucket = ResolveBucket(normalizedType);
         var uploadId = Guid.NewGuid().ToString("N");
-        var safeFileName = Path.GetFileName(file.FileName).Replace(' ', '-');
-        var prefix = string.IsNullOrWhiteSpace(storageType) ? "reviews" : storageType.Trim().ToLowerInvariant();
-        var objectKey = $"{prefix}/{DateTime.UtcNow:yyyy/MM}/{uploadId}-{safeFileName}";
+        var objectKey = $"{normalizedType.ToLowerInvariant()}/{DateTime.UtcNow:yyyy/MM}/{uploadId}-{safeFileName}";
 
         await using var rawStream = file.OpenReadStream();
         await using var buffer = new MemoryStream();
         await rawStream.CopyToAsync(buffer, ct);
+        buffer.Position = 0;
+
+        if (!HasValidImageSignature(buffer, mime))
+        {
+            throw AppException.BadRequest("Nội dung tệp không khớp với định dạng ảnh hợp lệ.");
+        }
         buffer.Position = 0;
 
         try
@@ -193,7 +243,7 @@ public sealed class MinioStorageService : IStorageService
         catch (Exception ex)
         {
             _logger.LogError(ex, "MinIO UploadDirect failed for bucket {Bucket}, object {ObjectKey}", bucket, objectKey);
-            throw AppException.BadRequest($"Lỗi lưu trữ ảnh MinIO: {ex.Message}", "STORAGE_UPLOAD_FAILED");
+            throw AppException.BadRequest("Không thể lưu trữ tệp ảnh lên hệ thống lưu trữ. Vui lòng thử lại sau.", "STORAGE_UPLOAD_FAILED");
         }
 
         var publicUrl = $"{_options.PublicEndpoint.TrimEnd('/')}/{bucket}/{objectKey}";
@@ -238,6 +288,46 @@ public sealed class MinioStorageService : IStorageService
     {
         var clean = mime.Trim().ToLowerInvariant().Split(';')[0].Trim();
         return clean == "image/jpg" ? "image/jpeg" : clean;
+    }
+
+    private static string NormalizeStorageType(string storageType)
+    {
+        var normalized = storageType.Trim().ToUpperInvariant();
+        if (!AllowedStorageTypes.Contains(normalized))
+        {
+            throw AppException.BadRequest($"Loại lưu trữ không hợp lệ: {storageType}");
+        }
+        return normalized;
+    }
+
+    private static string SanitizeImageFileName(string fileName)
+    {
+        var baseName = Path.GetFileName(fileName ?? string.Empty).Replace(' ', '-');
+        var ext = Path.GetExtension(baseName);
+        if (string.IsNullOrWhiteSpace(baseName) || !AllowedExtensions.Contains(ext))
+        {
+            throw AppException.BadRequest("Phần mở rộng tệp ảnh không được hỗ trợ (chỉ nhận jpg, png, webp, gif).");
+        }
+        return baseName;
+    }
+
+    private static bool HasValidImageSignature(Stream stream, string mime)
+    {
+        Span<byte> header = stackalloc byte[12];
+        var read = stream.Read(header);
+        if (read < 4) return false;
+
+        return mime switch
+        {
+            "image/jpeg" => header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+            "image/png" => read >= 8 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47
+                && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A,
+            "image/gif" => read >= 6 && header[0] == (byte)'G' && header[1] == (byte)'I' && header[2] == (byte)'F'
+                && header[3] == (byte)'8' && (header[4] == (byte)'7' || header[4] == (byte)'9') && header[5] == (byte)'a',
+            "image/webp" => read >= 12 && header[0] == (byte)'R' && header[1] == (byte)'I' && header[2] == (byte)'F' && header[3] == (byte)'F'
+                && header[8] == (byte)'W' && header[9] == (byte)'E' && header[10] == (byte)'B' && header[11] == (byte)'P',
+            _ => false
+        };
     }
 
     private static string UploadSessionKey(string uploadId) => $"techora:storage:upload:{uploadId}";

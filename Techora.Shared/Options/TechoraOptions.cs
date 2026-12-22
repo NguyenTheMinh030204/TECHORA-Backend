@@ -14,7 +14,7 @@ public sealed class AuthOptions
 {
     public const string SectionName = "Auth";
     public bool LoginOtpRequired { get; set; } = false;
-    public bool CookieSecure { get; set; } = false;
+    public bool CookieSecure { get; set; } = true;
     public int OtpTtlSeconds { get; set; } = 120;
     public int OtpCooldownSeconds { get; set; } = 60;
     public int OtpMaxAttempts { get; set; } = 5;
@@ -48,8 +48,8 @@ public sealed class MinioOptions
     public const string SectionName = "Minio";
     public string Endpoint { get; set; } = "http://127.0.0.1:9010";
     public string PublicEndpoint { get; set; } = "http://localhost:9010";
-    public string AccessKey { get; set; } = "techoraadmin";
-    public string SecretKey { get; set; } = "techoraadmin123";
+    public string AccessKey { get; set; } = string.Empty;
+    public string SecretKey { get; set; } = string.Empty;
     public string ProductsBucket { get; set; } = "products";
     public string BrandsBucket { get; set; } = "brands";
     public string ReviewsBucket { get; set; } = "reviews";

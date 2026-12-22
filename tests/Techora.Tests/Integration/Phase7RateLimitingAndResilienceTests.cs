@@ -24,10 +24,12 @@ public sealed class RateLimitedTechoraApiFactory : WebApplicationFactory<Program
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("Jwt:SecretKey", "TECHORA_TEST_ONLY_SIGNING_KEY_MIN_64_CHARACTERS_FOR_INTEGRATION_TESTS!");
         builder.ConfigureAppConfiguration((_, cfg) =>
         {
             cfg.AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["Jwt:SecretKey"] = "TECHORA_TEST_ONLY_SIGNING_KEY_MIN_64_CHARACTERS_FOR_INTEGRATION_TESTS!",
                 ["RateLimiting:Enabled"] = "true",
                 ["RateLimiting:AuthPermitLimit"] = "3",
                 ["RateLimiting:AuthWindowSeconds"] = "60",

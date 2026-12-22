@@ -25,11 +25,15 @@ public sealed class TechoraApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("Jwt:SecretKey", "TECHORA_TEST_ONLY_SIGNING_KEY_MIN_64_CHARACTERS_FOR_INTEGRATION_TESTS!");
         builder.ConfigureAppConfiguration((_, cfg) =>
         {
             cfg.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["RateLimiting:Enabled"] = "false"
+                ["RateLimiting:Enabled"] = "false",
+                ["Jwt:SecretKey"] = "TECHORA_TEST_ONLY_SIGNING_KEY_MIN_64_CHARACTERS_FOR_INTEGRATION_TESTS!",
+                ["Minio:AccessKey"] = "test-minio-access",
+                ["Minio:SecretKey"] = "test-minio-secret"
             });
         });
         builder.ConfigureServices(services =>
