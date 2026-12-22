@@ -42,9 +42,6 @@ public sealed class AdminReportsService : IAdminReportsService
 
         var itemsQuery = _db.OrderItems
             .AsNoTracking()
-            .Include(i => i.Order)
-            .Include(i => i.Variant)
-                .ThenInclude(v => v.Product)
             .Where(i => ValidRevenueStatuses.Contains(i.Order.Status));
 
         if (cutoff.HasValue)
@@ -57,99 +54,159 @@ public sealed class AdminReportsService : IAdminReportsService
             itemsQuery = itemsQuery.Where(i => i.Variant.Product.CategoryId == categoryId.Value);
         }
 
-        var rows = await itemsQuery.ToListAsync(ct);
-        if (rows.Count == 0)
+        var totalRevenueAll = await itemsQuery.SumAsync(i => (decimal?)i.TotalPrice, ct) ?? 0m;
+        if (totalRevenueAll == 0m && !await itemsQuery.AnyAsync(ct))
         {
             return [];
         }
 
-        var variantIds = rows.Select(r => r.VariantId).Distinct().ToList();
+        var byProduct = string.Equals(scope, "PRODUCT", StringComparison.OrdinalIgnoreCase);
+        var sortByUnits = string.Equals(metric, "UNITS", StringComparison.OrdinalIgnoreCase);
+
+        if (byProduct)
+        {
+            var prodGroupedQuery = itemsQuery
+                .GroupBy(r => r.Variant.ProductId)
+                .Select(g => new
+                {
+                    ProductId = g.Key,
+                    UnitsSold = g.Sum(x => (long)x.Quantity),
+                    TotalRevenue = g.Sum(x => x.TotalPrice),
+                    OrderCount = g.Select(x => x.OrderId).Distinct().Count()
+                });
+
+            var topProducts = await (sortByUnits
+                    ? prodGroupedQuery.OrderByDescending(x => x.UnitsSold).ThenByDescending(x => x.TotalRevenue)
+                    : prodGroupedQuery.OrderByDescending(x => x.TotalRevenue).ThenByDescending(x => x.UnitsSold))
+                .Take(safeLimit)
+                .ToListAsync(ct);
+
+            var topProductIds = topProducts.Select(x => x.ProductId).ToList();
+            var sampleItems = await itemsQuery
+                .Where(i => topProductIds.Contains(i.Variant.ProductId))
+                .Select(i => new
+                {
+                    i.Variant.ProductId,
+                    i.VariantId,
+                    i.SkuSnapshot,
+                    i.ProductNameSnapshot,
+                    i.ColorSnapshot,
+                    i.RomSnapshot,
+                    i.ImageUrl,
+                    i.Price
+                })
+                .ToListAsync(ct);
+
+            var invByProduct = await _db.Inventories
+                .AsNoTracking()
+                .Where(i => topProductIds.Contains(i.Variant.ProductId))
+                .GroupBy(i => i.Variant.ProductId)
+                .Select(g => new
+                {
+                    ProductId = g.Key,
+                    OnHandQty = g.Sum(x => x.OnHandQty),
+                    AvailableQty = g.Sum(x => x.OnHandQty > x.ReservedQty ? x.OnHandQty - x.ReservedQty : 0)
+                })
+                .ToDictionaryAsync(x => x.ProductId, ct);
+
+            var sampleMap = sampleItems
+                .GroupBy(x => x.ProductId)
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var prodResult = new List<TopSellingItemResponseDto>(topProducts.Count);
+            for (var i = 0; i < topProducts.Count; i++)
+            {
+                var x = topProducts[i];
+                var sample = sampleMap[x.ProductId];
+                var inv = invByProduct.GetValueOrDefault(x.ProductId);
+                var share = totalRevenueAll > 0
+                    ? (int)Math.Round(x.TotalRevenue * 100m / totalRevenueAll, 0, MidpointRounding.AwayFromZero)
+                    : 0;
+                prodResult.Add(new TopSellingItemResponseDto(
+                    i + 1,
+                    x.ProductId,
+                    sample.VariantId,
+                    sample.SkuSnapshot,
+                    sample.ProductNameSnapshot,
+                    sample.ColorSnapshot,
+                    sample.RomSnapshot,
+                    sample.ImageUrl,
+                    sample.Price,
+                    x.UnitsSold,
+                    x.TotalRevenue,
+                    share,
+                    inv?.OnHandQty ?? 0,
+                    inv?.AvailableQty ?? 0,
+                    x.OrderCount));
+            }
+            return prodResult;
+        }
+
+        var varGroupedQuery = itemsQuery
+            .GroupBy(r => r.VariantId)
+            .Select(g => new
+            {
+                VariantId = g.Key,
+                UnitsSold = g.Sum(x => (long)x.Quantity),
+                TotalRevenue = g.Sum(x => x.TotalPrice),
+                OrderCount = g.Select(x => x.OrderId).Distinct().Count()
+            });
+
+        var topVariants = await (sortByUnits
+                ? varGroupedQuery.OrderByDescending(x => x.UnitsSold).ThenByDescending(x => x.TotalRevenue)
+                : varGroupedQuery.OrderByDescending(x => x.TotalRevenue).ThenByDescending(x => x.UnitsSold))
+            .Take(safeLimit)
+            .ToListAsync(ct);
+
+        var topVariantIds = topVariants.Select(x => x.VariantId).ToList();
+        var variantSamples = await itemsQuery
+            .Where(i => topVariantIds.Contains(i.VariantId))
+            .Select(i => new
+            {
+                i.Variant.ProductId,
+                i.VariantId,
+                i.SkuSnapshot,
+                i.ProductNameSnapshot,
+                i.ColorSnapshot,
+                i.RomSnapshot,
+                i.ImageUrl,
+                i.Price
+            })
+            .ToListAsync(ct);
+
+        var varSampleMap = variantSamples
+            .GroupBy(x => x.VariantId)
+            .ToDictionary(g => g.Key, g => g.First());
+
         var invMap = await _db.Inventories
             .AsNoTracking()
-            .Where(i => variantIds.Contains(i.VariantId))
+            .Where(i => topVariantIds.Contains(i.VariantId))
             .ToDictionaryAsync(i => i.VariantId, ct);
 
-        var totalRevenueAll = rows.Sum(r => r.TotalPrice);
-        var byProduct = string.Equals(scope, "PRODUCT", StringComparison.OrdinalIgnoreCase);
-
-        var grouped = byProduct
-            ? rows.GroupBy(r => r.Variant.ProductId).Select(g =>
-            {
-                var first = g.First();
-                var rev = g.Sum(x => x.TotalPrice);
-                var units = g.Sum(x => (long)x.Quantity);
-                var orderCount = g.Select(x => x.OrderId).Distinct().Count();
-                var prodVariantIds = g.Select(x => x.VariantId).Distinct().ToList();
-                var onHand = prodVariantIds.Sum(id => invMap.TryGetValue(id, out var inv) ? inv.OnHandQty : 0);
-                var avail = prodVariantIds.Sum(id => invMap.TryGetValue(id, out var inv) ? inv.AvailableQty : 0);
-                return new
-                {
-                    first.Variant.ProductId,
-                    first.VariantId,
-                    Sku = first.SkuSnapshot,
-                    ProductName = first.ProductNameSnapshot,
-                    Color = first.ColorSnapshot,
-                    Rom = first.RomSnapshot,
-                    first.ImageUrl,
-                    UnitPrice = first.Price,
-                    UnitsSold = units,
-                    TotalRevenue = rev,
-                    OnHandQty = onHand,
-                    AvailableQty = avail,
-                    OrderCount = orderCount
-                };
-            }).ToList()
-            : rows.GroupBy(r => r.VariantId).Select(g =>
-            {
-                var first = g.First();
-                var rev = g.Sum(x => x.TotalPrice);
-                var units = g.Sum(x => (long)x.Quantity);
-                var orderCount = g.Select(x => x.OrderId).Distinct().Count();
-                var inv = invMap.GetValueOrDefault(first.VariantId);
-                return new
-                {
-                    first.Variant.ProductId,
-                    first.VariantId,
-                    Sku = first.SkuSnapshot,
-                    ProductName = first.ProductNameSnapshot,
-                    Color = first.ColorSnapshot,
-                    Rom = first.RomSnapshot,
-                    first.ImageUrl,
-                    UnitPrice = first.Price,
-                    UnitsSold = units,
-                    TotalRevenue = rev,
-                    OnHandQty = inv?.OnHandQty ?? 0,
-                    AvailableQty = inv?.AvailableQty ?? 0,
-                    OrderCount = orderCount
-                };
-            }).ToList();
-
-        var ordered = string.Equals(metric, "UNITS", StringComparison.OrdinalIgnoreCase)
-            ? grouped.OrderByDescending(x => x.UnitsSold).ThenByDescending(x => x.TotalRevenue).Take(safeLimit).ToList()
-            : grouped.OrderByDescending(x => x.TotalRevenue).ThenByDescending(x => x.UnitsSold).Take(safeLimit).ToList();
-
-        var result = new List<TopSellingItemResponseDto>(ordered.Count);
-        for (var i = 0; i < ordered.Count; i++)
+        var result = new List<TopSellingItemResponseDto>(topVariants.Count);
+        for (var i = 0; i < topVariants.Count; i++)
         {
-            var x = ordered[i];
+            var x = topVariants[i];
+            var sample = varSampleMap[x.VariantId];
+            var inv = invMap.GetValueOrDefault(x.VariantId);
             var share = totalRevenueAll > 0
                 ? (int)Math.Round(x.TotalRevenue * 100m / totalRevenueAll, 0, MidpointRounding.AwayFromZero)
                 : 0;
             result.Add(new TopSellingItemResponseDto(
                 i + 1,
-                x.ProductId,
+                sample.ProductId,
                 x.VariantId,
-                x.Sku,
-                x.ProductName,
-                x.Color,
-                x.Rom,
-                x.ImageUrl,
-                x.UnitPrice,
+                sample.SkuSnapshot,
+                sample.ProductNameSnapshot,
+                sample.ColorSnapshot,
+                sample.RomSnapshot,
+                sample.ImageUrl,
+                sample.Price,
                 x.UnitsSold,
                 x.TotalRevenue,
                 share,
-                x.OnHandQty,
-                x.AvailableQty,
+                inv?.OnHandQty ?? 0,
+                inv?.AvailableQty ?? 0,
                 x.OrderCount));
         }
 
@@ -256,13 +313,17 @@ public sealed class AdminReportsService : IAdminReportsService
         };
 
         var now = DateTime.UtcNow;
-        var allOrders = await _db.Orders
+        var baseOrdersQuery = _db.Orders
             .AsNoTracking()
-            .Where(o => ValidRevenueStatuses.Contains(o.Status))
-            .ToListAsync(ct);
+            .Where(o => ValidRevenueStatuses.Contains(o.Status));
 
-        var allTimeRevenue = allOrders.Sum(o => o.FinalAmount);
-        var allTimeCount = allOrders.LongCount();
+        var allTimeSummary = await baseOrdersQuery
+            .GroupBy(_ => 1)
+            .Select(g => new { Revenue = g.Sum(o => o.FinalAmount), Count = g.LongCount() })
+            .FirstOrDefaultAsync(ct);
+
+        var allTimeRevenue = allTimeSummary?.Revenue ?? 0m;
+        var allTimeCount = allTimeSummary?.Count ?? 0L;
 
         var windowStart = normalizedPeriod switch
         {
@@ -271,60 +332,75 @@ public sealed class AdminReportsService : IAdminReportsService
             _ => now.Date.AddDays(-29)
         };
 
-        var periodOrders = allOrders.Where(o => o.CreatedAt >= windowStart).ToList();
+        var periodOrders = await baseOrdersQuery
+            .Where(o => o.CreatedAt >= windowStart)
+            .Select(o => new { o.CreatedAt, o.FinalAmount })
+            .ToListAsync(ct);
+
         var periodRevenue = periodOrders.Sum(o => o.FinalAmount);
         var periodCount = periodOrders.LongCount();
         var aov = periodCount > 0 ? Math.Round(periodRevenue / periodCount, 0, MidpointRounding.AwayFromZero) : 0m;
 
-        // Tính % tăng trưởng so với tháng trước
+        // Tính % tăng trưởng so với tháng trước trực tiếp bằng SQL.
         var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var prevMonthStart = currentMonthStart.AddMonths(-1);
-        var curMonthRev = allOrders.Where(o => o.CreatedAt >= currentMonthStart).Sum(o => o.FinalAmount);
-        var prevMonthRev = allOrders.Where(o => o.CreatedAt >= prevMonthStart && o.CreatedAt < currentMonthStart).Sum(o => o.FinalAmount);
+        var curMonthRev = await baseOrdersQuery
+            .Where(o => o.CreatedAt >= currentMonthStart)
+            .SumAsync(o => (decimal?)o.FinalAmount, ct) ?? 0m;
+        var prevMonthRev = await baseOrdersQuery
+            .Where(o => o.CreatedAt >= prevMonthStart && o.CreatedAt < currentMonthStart)
+            .SumAsync(o => (decimal?)o.FinalAmount, ct) ?? 0m;
         var momGrowth = prevMonthRev > 0
             ? Math.Round((double)((curMonthRev - prevMonthRev) * 100m / prevMonthRev), 2)
             : (curMonthRev > 0 ? 100.0 : 0.0);
 
-        var timeline = BuildTimeline(normalizedPeriod, periodOrders, now);
+        var timeline = BuildTimeline(
+            normalizedPeriod,
+            periodOrders.Select(o => (o.CreatedAt, o.FinalAmount)).ToList(),
+            now);
 
-        // Phân tách doanh thu theo danh mục và thương hiệu trong khoảng thời gian chọn
-        var periodOrderIds = periodOrders.Select(o => o.OrderId).ToList();
-        var periodItems = periodOrderIds.Count == 0
-            ? []
-            : await _db.OrderItems
-                .AsNoTracking()
-                .Include(i => i.Variant)
-                    .ThenInclude(v => v.Product)
-                        .ThenInclude(p => p.Category)
-                .Include(i => i.Variant)
-                    .ThenInclude(v => v.Product)
-                        .ThenInclude(p => p.Brand)
-                .Where(i => periodOrderIds.Contains(i.OrderId))
-                .ToListAsync(ct);
+        var periodItemsQuery = _db.OrderItems
+            .AsNoTracking()
+            .Where(i => i.Order.CreatedAt >= windowStart && ValidRevenueStatuses.Contains(i.Order.Status));
 
-        var itemsTotalRev = periodItems.Sum(i => i.TotalPrice);
-
-        var byCategory = periodItems
+        var catRows = await periodItemsQuery
             .GroupBy(i => new { i.Variant.Product.CategoryId, Name = i.Variant.Product.Category.Name })
-            .Select(g =>
+            .Select(g => new
             {
-                var rev = g.Sum(x => x.TotalPrice);
-                var pct = itemsTotalRev > 0 ? Math.Round((double)(rev * 100m / itemsTotalRev), 2) : 0.0;
-                return new RevenueCategoryBreakdownDto(g.Key.CategoryId, g.Key.Name, rev, g.Sum(x => (long)x.Quantity), pct);
+                g.Key.CategoryId,
+                g.Key.Name,
+                Revenue = g.Sum(x => x.TotalPrice),
+                Units = g.Sum(x => (long)x.Quantity)
             })
             .OrderByDescending(x => x.Revenue)
-            .ToList();
+            .ToListAsync(ct);
 
-        var byBrand = periodItems
+        var itemsTotalRev = catRows.Sum(x => x.Revenue);
+        var byCategory = catRows.Select(x => new RevenueCategoryBreakdownDto(
+            x.CategoryId,
+            x.Name,
+            x.Revenue,
+            x.Units,
+            itemsTotalRev > 0 ? Math.Round((double)(x.Revenue * 100m / itemsTotalRev), 2) : 0.0)).ToList();
+
+        var brandRows = await periodItemsQuery
             .GroupBy(i => new { i.Variant.Product.BrandId, Name = i.Variant.Product.Brand.Name })
-            .Select(g =>
+            .Select(g => new
             {
-                var rev = g.Sum(x => x.TotalPrice);
-                var pct = itemsTotalRev > 0 ? Math.Round((double)(rev * 100m / itemsTotalRev), 2) : 0.0;
-                return new RevenueBrandBreakdownDto(g.Key.BrandId, g.Key.Name, rev, g.Sum(x => (long)x.Quantity), pct);
+                g.Key.BrandId,
+                g.Key.Name,
+                Revenue = g.Sum(x => x.TotalPrice),
+                Units = g.Sum(x => (long)x.Quantity)
             })
             .OrderByDescending(x => x.Revenue)
-            .ToList();
+            .ToListAsync(ct);
+
+        var byBrand = brandRows.Select(x => new RevenueBrandBreakdownDto(
+            x.BrandId,
+            x.Name,
+            x.Revenue,
+            x.Units,
+            itemsTotalRev > 0 ? Math.Round((double)(x.Revenue * 100m / itemsTotalRev), 2) : 0.0)).ToList();
 
         return new RevenueAnalyticsResponseDto(
             normalizedPeriod,
@@ -340,7 +416,7 @@ public sealed class AdminReportsService : IAdminReportsService
     }
 
     private static List<RevenueTimelinePointDto> BuildTimeline(
-        string period, List<OrderEntity> orders, DateTime now)
+        string period, List<(DateTime CreatedAt, decimal FinalAmount)> orders, DateTime now)
     {
         var points = new List<RevenueTimelinePointDto>();
         if (period == "MONTH")

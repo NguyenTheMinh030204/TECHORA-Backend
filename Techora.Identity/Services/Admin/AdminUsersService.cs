@@ -265,15 +265,16 @@ public sealed class AdminUsersService : IAdminUsersService
 
     private async Task<UserSummaryDto> GetSummaryAsync(CancellationToken ct)
     {
-        var all = await _db.Users.AsNoTracking()
-            .Select(u => new { u.Role, u.Status })
+        var grouped = await _db.Users.AsNoTracking()
+            .GroupBy(u => new { u.Role, u.Status })
+            .Select(g => new { g.Key.Role, g.Key.Status, Count = g.Count() })
             .ToListAsync(ct);
 
         return new UserSummaryDto(
-            TotalUsers: all.Count,
-            AdminCount: all.Count(x => x.Role == UserRole.ADMIN),
-            StaffCount: all.Count(x => x.Role == UserRole.STAFF),
-            CustomerCount: all.Count(x => x.Role == UserRole.CUSTOMER),
-            LockedCount: all.Count(x => x.Status == UserStatus.LOCKED));
+            TotalUsers: grouped.Sum(x => x.Count),
+            AdminCount: grouped.Where(x => x.Role == UserRole.ADMIN).Sum(x => x.Count),
+            StaffCount: grouped.Where(x => x.Role == UserRole.STAFF).Sum(x => x.Count),
+            CustomerCount: grouped.Where(x => x.Role == UserRole.CUSTOMER).Sum(x => x.Count),
+            LockedCount: grouped.Where(x => x.Status == UserStatus.LOCKED).Sum(x => x.Count));
     }
 }

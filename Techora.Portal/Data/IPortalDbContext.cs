@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Techora.Catalog.Entities;
 using Techora.Identity.Entities;
 using Techora.Ordering.Entities;
@@ -22,5 +23,6 @@ public interface IPortalDbContext
     DbSet<ChatConversationEntity> ChatConversations { get; }
     DbSet<ChatMessageEntity> ChatMessages { get; }
 
+    DatabaseFacade Database { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Techora.Portal.Data;
 using Techora.Portal.Entities;
 using Techora.Portal.DTOs;
+using Techora.Shared.Caching;
 using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 
@@ -21,28 +22,44 @@ public interface IFaqService
 
 public sealed class FaqService : IFaqService
 {
+    private const string PublicFaqCacheKey = "techora:portal:faqs:public";
     private readonly IPortalDbContext _db;
+    private readonly ICacheStore _cache;
 
-    public FaqService(IPortalDbContext db) => _db = db;
+    public FaqService(IPortalDbContext db, ICacheStore cache)
+    {
+        _db = db;
+        _cache = cache;
+    }
 
     public async Task<List<FaqGroupResponseDto>> GetPublicFaqGroupsAsync(string? category, CancellationToken ct)
     {
-        var query = _db.Faqs.AsNoTracking().Where(f => f.IsVisible);
-        if (!string.IsNullOrWhiteSpace(category))
+        var allGroups = await _cache.GetAsync<List<FaqGroupResponseDto>>(PublicFaqCacheKey, ct);
+        if (allGroups is null)
         {
-            var cat = category.Trim().ToLowerInvariant();
-            query = query.Where(f => f.Category.ToLower() == cat);
+            var rows = await _db.Faqs.AsNoTracking()
+                .Where(f => f.IsVisible)
+                .OrderBy(f => f.Category)
+                .ThenBy(f => f.SortOrder)
+                .ThenBy(f => f.FaqId)
+                .ToListAsync(ct);
+
+            allGroups = rows
+                .GroupBy(f => f.Category)
+                .Select(g => new FaqGroupResponseDto(g.Key, g.Select(MapFaq).ToList()))
+                .ToList();
+
+            await _cache.SetAsync(PublicFaqCacheKey, allGroups, TimeSpan.FromMinutes(5), ct);
         }
 
-        var rows = await query
-            .OrderBy(f => f.Category)
-            .ThenBy(f => f.SortOrder)
-            .ThenBy(f => f.FaqId)
-            .ToListAsync(ct);
+        if (string.IsNullOrWhiteSpace(category))
+        {
+            return allGroups;
+        }
 
-        return rows
-            .GroupBy(f => f.Category)
-            .Select(g => new FaqGroupResponseDto(g.Key, g.Select(MapFaq).ToList()))
+        var cat = category.Trim();
+        return allGroups
+            .Where(g => string.Equals(g.Category, cat, StringComparison.OrdinalIgnoreCase))
             .ToList();
     }
 
@@ -70,6 +87,7 @@ public sealed class FaqService : IFaqService
         };
         _db.Faqs.Add(entity);
         await _db.SaveChangesAsync(ct);
+        await _cache.RemoveAsync(PublicFaqCacheKey, ct);
         return MapFaq(entity);
     }
 
@@ -85,6 +103,7 @@ public sealed class FaqService : IFaqService
         entity.IsVisible = request.IsVisible;
         entity.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
+        await _cache.RemoveAsync(PublicFaqCacheKey, ct);
         return MapFaq(entity);
     }
 
@@ -94,6 +113,7 @@ public sealed class FaqService : IFaqService
             ?? throw AppException.NotFound($"Không tìm thấy FAQ ID {id}.", "ERR_FAQ_NOT_FOUND");
         _db.Faqs.Remove(entity);
         await _db.SaveChangesAsync(ct);
+        await _cache.RemoveAsync(PublicFaqCacheKey, ct);
     }
 
     private static FaqResponseDto MapFaq(FaqEntity f) => new(
@@ -167,6 +187,14 @@ public sealed class NotificationService : INotificationService
 
     public async Task<NotificationReadResponseDto> MarkAllReadAsync(long userId, CancellationToken ct)
     {
+        if (_db.Database.IsRelational())
+        {
+            var count = await _db.Notifications
+                .Where(n => n.UserId == userId && !n.IsRead)
+                .ExecuteUpdateAsync(s => s.SetProperty(n => n.IsRead, true), ct);
+            return new NotificationReadResponseDto(null, count, 0);
+        }
+
         var unread = await _db.Notifications
             .Where(n => n.UserId == userId && !n.IsRead)
             .ToListAsync(ct);

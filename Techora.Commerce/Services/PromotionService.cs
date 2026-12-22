@@ -63,23 +63,31 @@ public sealed class PromotionService : IPromotionService
         var safeSize = size is <= 0 or > 100 ? 10 : size;
         var now = DateTime.UtcNow;
 
-        var allPromotions = await _db.Promotions
+        var query = _db.Promotions
             .AsNoTracking()
             .Include(p => p.CreatedBy)
-            .OrderByDescending(p => p.CreatedAt)
-            .ThenByDescending(p => p.PromotionId)
-            .ToListAsync(ct);
+            .AsQueryable();
 
-        IEnumerable<PromotionEntity> filtered = allPromotions;
         if (!string.IsNullOrWhiteSpace(status) && !status.Equals("ALL", StringComparison.OrdinalIgnoreCase))
         {
             var target = status.Trim().ToUpperInvariant();
-            filtered = allPromotions.Where(p => string.Equals(p.ResolveStatus(now), target, StringComparison.OrdinalIgnoreCase));
+            query = target switch
+            {
+                "PAUSED" => query.Where(p => !p.IsActive || p.Status == "PAUSED"),
+                "ENDED" => query.Where(p => p.IsActive && p.Status != "PAUSED" && (p.Status == "ENDED" || (p.EndDate != null && p.EndDate < now))),
+                "UPCOMING" => query.Where(p => p.IsActive && p.Status != "PAUSED" && p.Status != "ENDED" && (p.EndDate == null || p.EndDate >= now) && p.StartDate != null && p.StartDate > now),
+                "ACTIVE" => query.Where(p => p.IsActive && p.Status != "PAUSED" && p.Status != "ENDED" && (p.EndDate == null || p.EndDate >= now) && (p.StartDate == null || p.StartDate <= now)),
+                _ => query.Where(_ => false)
+            };
         }
 
-        var filteredList = filtered.ToList();
-        var total = filteredList.LongCount();
-        var pageItems = filteredList.Skip((safePage - 1) * safeSize).Take(safeSize).ToList();
+        var total = await query.LongCountAsync(ct);
+        var pageItems = await query
+            .OrderByDescending(p => p.CreatedAt)
+            .ThenByDescending(p => p.PromotionId)
+            .Skip((safePage - 1) * safeSize)
+            .Take(safeSize)
+            .ToListAsync(ct);
 
         var variantsByPromo = await MapVariantsByPromotionIdsAsync(pageItems.Select(p => p.PromotionId).ToList(), ct);
 

@@ -14,6 +14,7 @@ public sealed class RedisCacheStore : ICacheStore
     private readonly ConcurrentDictionary<string, (string Json, DateTimeOffset ExpiresAt)> _fallback = new();
     private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset ExpiresAt)> _fallbackLocks = new();
     private readonly object _lockSync = new();
+    private int _fallbackWriteOps;
 
     private const string ReleaseLockLua =
         "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
@@ -42,6 +43,31 @@ public sealed class RedisCacheStore : ICacheStore
             }
         }
         _fallback[key] = (payload, DateTimeOffset.UtcNow.Add(ttl));
+        SweepExpiredFallbackPeriodically();
+    }
+
+    private void SweepExpiredFallbackPeriodically()
+    {
+        if ((Interlocked.Increment(ref _fallbackWriteOps) & 0x7F) != 0)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var item in _fallback)
+        {
+            if (item.Value.ExpiresAt <= now)
+            {
+                _fallback.TryRemove(item.Key, out _);
+            }
+        }
+        foreach (var lk in _fallbackLocks)
+        {
+            if (lk.Value.ExpiresAt <= now)
+            {
+                _fallbackLocks.TryRemove(lk.Key, out _);
+            }
+        }
     }
 
     public async Task<T?> GetAsync<T>(string key, CancellationToken ct = default)

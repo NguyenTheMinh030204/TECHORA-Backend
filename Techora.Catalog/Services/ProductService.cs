@@ -85,37 +85,62 @@ public sealed class ProductService : IProductService
             query = query.Where(p => p.Variants.Any(v => v.RomGb == rom.Value));
         }
 
-        var loaded = await query.ToListAsync(ct);
-
-        Dictionary<long, int>? relevanceScores = null;
-        if (searchTokens.Length > 0)
-        {
-            var normalizedQuery = NormalizeSearchText(search);
-            relevanceScores = new Dictionary<long, int>(loaded.Count);
-            var matched = new List<ProductEntity>(loaded.Count);
-
-            foreach (var entity in loaded)
-            {
-                var score = ComputeSearchRelevanceScore(entity, normalizedQuery, searchTokens);
-                if (score > 0)
-                {
-                    relevanceScores[entity.ProductId] = score;
-                    matched.Add(entity);
-                }
-            }
-
-            loaded = matched;
-        }
-
-        var mapped = loaded.Select(MapProduct).ToList();
-
         var normalizedSort = string.IsNullOrWhiteSpace(sortBy)
             ? (searchTokens.Length > 0 ? "relevance" : "newest")
             : sortBy.Trim().ToLowerInvariant();
 
+        // Không có từ khóa tìm kiếm -> lọc, sắp xếp và phân trang trực tiếp trên SQL.
+        if (searchTokens.Length == 0)
+        {
+            IOrderedQueryable<ProductEntity> sortedQuery = normalizedSort switch
+            {
+                "price_asc" => query
+                    .OrderBy(p => p.Variants.Where(v => v.IsActive).Select(v => (decimal?)v.SalePrice).Min() ?? 0m)
+                    .ThenByDescending(p => p.ProductId),
+                "price_desc" => query
+                    .OrderByDescending(p => p.Variants.Where(v => v.IsActive).Select(v => (decimal?)v.SalePrice).Min() ?? 0m)
+                    .ThenByDescending(p => p.ProductId),
+                "best_seller" => query.OrderByDescending(p => p.SoldCount).ThenByDescending(p => p.ProductId),
+                "rating" or "rating_desc" => query
+                    .OrderByDescending(p => p.Reviews.Where(r => r.Status != "HIDDEN").Select(r => (double?)r.Rating).Average() ?? 0.0)
+                    .ThenByDescending(p => p.Reviews.Count(r => r.Status != "HIDDEN")),
+                _ => query.OrderByDescending(p => p.ProductId)
+            };
+
+            var sqlTotal = await query.CountAsync(ct);
+            var sqlTotalPages = (int)Math.Ceiling(sqlTotal / (double)safeLimit);
+            var sqlPageRows = await sortedQuery
+                .Skip((safePage - 1) * safeLimit)
+                .Take(safeLimit)
+                .ToListAsync(ct);
+
+            return new ProductListResponseDto(
+                sqlPageRows.Select(MapProduct).ToList(),
+                sqlTotal,
+                new PaginationDto(safePage, safeLimit, sqlTotal, sqlTotalPages));
+        }
+
+        var loaded = await query.ToListAsync(ct);
+
+        var normalizedQuery = NormalizeSearchText(search);
+        var relevanceScores = new Dictionary<long, int>(loaded.Count);
+        var matched = new List<ProductEntity>(loaded.Count);
+
+        foreach (var entity in loaded)
+        {
+            var score = ComputeSearchRelevanceScore(entity, normalizedQuery, searchTokens);
+            if (score > 0)
+            {
+                relevanceScores[entity.ProductId] = score;
+                matched.Add(entity);
+            }
+        }
+
+        var mapped = matched.Select(MapProduct).ToList();
+
         mapped = normalizedSort switch
         {
-            "relevance" when relevanceScores is not null => mapped
+            "relevance" => mapped
                 .OrderByDescending(p => relevanceScores.GetValueOrDefault(p.ProductId, 0))
                 .ThenByDescending(p => p.SoldCount)
                 .ThenByDescending(p => p.ProductId)
@@ -137,19 +162,20 @@ public sealed class ProductService : IProductService
     public async Task<List<ProductDto>> GetFeaturedAsync(string type, int limit, CancellationToken ct = default)
     {
         var safeLimit = Math.Clamp(limit, 1, 50);
-        var loaded = await BaseProductQuery()
-            .Where(p => p.Status == "ACTIVE" && p.Category.IsVisible && p.Brand.IsVisible)
-            .ToListAsync(ct);
+        var baseQuery = BaseProductQuery()
+            .Where(p => p.Status == "ACTIVE" && p.Category.IsVisible && p.Brand.IsVisible);
 
-        var mapped = loaded.Select(MapProduct);
-        var ordered = type.Trim().ToUpperInvariant() switch
+        IOrderedQueryable<ProductEntity> ordered = type.Trim().ToUpperInvariant() switch
         {
-            "BEST_SELLER" => mapped.OrderByDescending(p => p.SoldCount).ThenByDescending(p => p.Rating),
-            "TOP_RATED" => mapped.OrderByDescending(p => p.Rating).ThenByDescending(p => p.ReviewCount),
-            _ => mapped.OrderByDescending(p => p.ProductId)
+            "BEST_SELLER" => baseQuery.OrderByDescending(p => p.SoldCount).ThenByDescending(p => p.ProductId),
+            "TOP_RATED" => baseQuery
+                .OrderByDescending(p => p.Reviews.Where(r => r.Status != "HIDDEN").Select(r => (double?)r.Rating).Average() ?? 0.0)
+                .ThenByDescending(p => p.Reviews.Count(r => r.Status != "HIDDEN")),
+            _ => baseQuery.OrderByDescending(p => p.ProductId)
         };
 
-        return ordered.Take(safeLimit).ToList();
+        var rows = await ordered.Take(safeLimit).ToListAsync(ct);
+        return rows.Select(MapProduct).ToList();
     }
 
     public async Task<List<ProductDto>> CompareAsync(IEnumerable<long> ids, CancellationToken ct = default)
@@ -288,8 +314,22 @@ public sealed class ProductService : IProductService
             ?? throw AppException.NotFound("Không tìm thấy sản phẩm.");
 
         if (!string.IsNullOrWhiteSpace(request.Name)) product.Name = request.Name.Trim();
-        if (request.CategoryId.HasValue) product.CategoryId = request.CategoryId.Value;
-        if (request.BrandId.HasValue) product.BrandId = request.BrandId.Value;
+        if (request.CategoryId.HasValue)
+        {
+            if (!await _db.Categories.AsNoTracking().AnyAsync(c => c.CategoryId == request.CategoryId.Value, ct))
+            {
+                throw AppException.BadRequest("Danh mục không tồn tại.");
+            }
+            product.CategoryId = request.CategoryId.Value;
+        }
+        if (request.BrandId.HasValue)
+        {
+            if (!await _db.Brands.AsNoTracking().AnyAsync(b => b.BrandId == request.BrandId.Value, ct))
+            {
+                throw AppException.BadRequest("Thương hiệu không tồn tại.");
+            }
+            product.BrandId = request.BrandId.Value;
+        }
         if (request.Description is not null) product.Description = request.Description.Trim();
         if (request.WarrantyPolicy is not null) product.WarrantyPolicy = request.WarrantyPolicy.Trim();
 
@@ -465,10 +505,12 @@ public sealed class ProductService : IProductService
 
         var visibleReviews = p.Reviews.Where(r => r.Status != "HIDDEN").ToList();
         var avgRating = visibleReviews.Count > 0 ? Math.Round(visibleReviews.Average(r => r.Rating), 1) : 0.0;
-        var minPrice = variants.Count > 0 ? variants.Min(v => v.SalePrice) : 0m;
-        var maxPrice = variants.Count > 0 ? variants.Max(v => v.ListPrice) : 0m;
-        var primaryImage = images.FirstOrDefault()?.ImageUrl ?? variants.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v.ImageUrl))?.ImageUrl;
-        var colors = variants.Select(v => v.Color).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().Select(c => c!).ToList();
+        var activeVariants = variants.Where(v => v.IsActive).ToList();
+        var priceSource = activeVariants.Count > 0 ? activeVariants : variants;
+        var minPrice = priceSource.Count > 0 ? priceSource.Min(v => v.SalePrice) : 0m;
+        var maxPrice = priceSource.Count > 0 ? priceSource.Max(v => v.ListPrice) : 0m;
+        var primaryImage = images.FirstOrDefault()?.ImageUrl ?? priceSource.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v.ImageUrl))?.ImageUrl;
+        var colors = priceSource.Select(v => v.Color).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().Select(c => c!).ToList();
 
         return new ProductDto(
             p.ProductId,
@@ -494,7 +536,7 @@ public sealed class ProductService : IProductService
             p.Description,
             p.WarrantyPolicy,
             p.Status,
-            p.Status == "ACTIVE" && variants.Any(v => v.AvailableQty > 0),
+            p.Status == "ACTIVE" && activeVariants.Any(v => v.AvailableQty > 0),
             p.SoldCount,
             p.CreatedAt.ToString("O"),
             p.UpdatedAt.ToString("O"));
