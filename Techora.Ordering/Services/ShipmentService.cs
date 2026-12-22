@@ -26,11 +26,19 @@ public sealed class ShipmentService : IShipmentService
 {
     private readonly IOrderingDbContext _db;
     private readonly IStockReservationService _stockReservation;
+    private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
+    private readonly IAdminRealtimeNotifier? _adminRealtime;
 
-    public ShipmentService(IOrderingDbContext db, IStockReservationService stockReservation)
+    public ShipmentService(
+        IOrderingDbContext db,
+        IStockReservationService stockReservation,
+        IStorefrontRealtimeNotifier? storefrontRealtime = null,
+        IAdminRealtimeNotifier? adminRealtime = null)
     {
         _db = db;
         _stockReservation = stockReservation;
+        _storefrontRealtime = storefrontRealtime;
+        _adminRealtime = adminRealtime;
     }
 
     public async Task<ShipmentTrackResponseDto> TrackShipmentAsync(string trackingCode, string? phone, CancellationToken ct)
@@ -223,6 +231,16 @@ public sealed class ShipmentService : IShipmentService
         }
 
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyUserOrderUpdatedAsync(
+                order.UserId, order.OrderId, order.OrderCode, order.Status, order.PaymentStatus, ct);
+            if (nextStatus is "DELIVERED" or "CANCELLED")
+            {
+                await _storefrontRealtime.NotifyCatalogUpdatedAsync("PRODUCTS", nextStatus, order.OrderId, ct);
+            }
+        }
+        _adminRealtime?.Publish("SHIPMENTS", nextStatus, shipment.TrackingNumber, $"Vận đơn {shipment.TrackingNumber} -> {nextStatus}.");
 
         return new ShipmentStatusSyncResponseDto(
             shipment.ShipmentId,

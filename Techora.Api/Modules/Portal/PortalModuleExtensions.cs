@@ -1,6 +1,7 @@
 using Techora.Api.Data;
 using Techora.Portal.Data;
 using Techora.Portal.Services;
+using Techora.Shared.Contracts;
 
 namespace Techora.Api.Modules.Portal;
 
@@ -16,6 +17,8 @@ public static class PortalModuleExtensions
         services.AddScoped<IAdminAuditLogService, AdminAuditLogService>();
         services.AddScoped<IAdminReportsService, AdminReportsService>();
         services.AddSingleton<IPortalSseBroadcaster, PortalSseBroadcaster>();
+        services.AddSingleton<IStorefrontRealtimeNotifier, SignalRStorefrontRealtimeNotifier>();
+        services.AddSingleton<IAdminRealtimeNotifier, PortalAdminRealtimeNotifier>();
         return services;
     }
 }

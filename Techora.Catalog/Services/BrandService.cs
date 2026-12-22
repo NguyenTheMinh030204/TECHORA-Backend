@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Techora.Catalog.Data;
 using Techora.Catalog.Entities;
 using Techora.Catalog.DTOs;
+using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 
 namespace Techora.Catalog.Services;
@@ -19,8 +20,13 @@ public interface IBrandService
 public sealed class BrandService : IBrandService
 {
     private readonly ICatalogDbContext _db;
+    private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
 
-    public BrandService(ICatalogDbContext db) => _db = db;
+    public BrandService(ICatalogDbContext db, IStorefrontRealtimeNotifier? storefrontRealtime = null)
+    {
+        _db = db;
+        _storefrontRealtime = storefrontRealtime;
+    }
 
     public async Task<List<BrandItemDto>> GetBrandsAsync(bool includeHidden, long? categoryId, CancellationToken ct = default)
     {
@@ -115,6 +121,10 @@ public sealed class BrandService : IBrandService
             await _db.SaveChangesAsync(ct);
         }
 
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("BRANDS", "CREATED", entity.BrandId, ct);
+        }
         return await GetByIdAsync(entity.BrandId, includeHidden: true, ct);
     }
 
@@ -156,6 +166,10 @@ public sealed class BrandService : IBrandService
         }
 
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("BRANDS", "UPDATED", entity.BrandId, ct);
+        }
         return await GetByIdAsync(entity.BrandId, includeHidden: true, ct);
     }
 
@@ -171,6 +185,10 @@ public sealed class BrandService : IBrandService
 
         _db.Brands.Remove(entity);
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("BRANDS", "DELETED", id, ct);
+        }
     }
 
     public async Task DeleteLogoAsync(long id, CancellationToken ct = default)
@@ -181,5 +199,9 @@ public sealed class BrandService : IBrandService
         entity.LogoUrl = null;
         entity.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("BRANDS", "LOGO_DELETED", id, ct);
+        }
     }
 }

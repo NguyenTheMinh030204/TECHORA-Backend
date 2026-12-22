@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Techora.Catalog.Data;
 using Techora.Catalog.Entities;
 using Techora.Catalog.DTOs;
+using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 
 namespace Techora.Catalog.Services;
@@ -28,8 +29,18 @@ public interface IProductService
 public sealed class ProductService : IProductService
 {
     private readonly ICatalogDbContext _db;
+    private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
+    private readonly IAdminRealtimeNotifier? _adminRealtime;
 
-    public ProductService(ICatalogDbContext db) => _db = db;
+    public ProductService(
+        ICatalogDbContext db,
+        IStorefrontRealtimeNotifier? storefrontRealtime = null,
+        IAdminRealtimeNotifier? adminRealtime = null)
+    {
+        _db = db;
+        _storefrontRealtime = storefrontRealtime;
+        _adminRealtime = adminRealtime;
+    }
 
     public async Task<ProductListResponseDto> GetProductsAsync(
         int page, int limit, string? search, long? brandId, long? categoryId,
@@ -302,6 +313,7 @@ public sealed class ProductService : IProductService
         _db.Products.Add(product);
         await _db.SaveChangesAsync(ct);
 
+        await NotifyProductAsync("CREATED", product.ProductId, ct);
         return await GetByIdAsync(product.ProductId, includeInactive: true, ct);
     }
 
@@ -369,6 +381,7 @@ public sealed class ProductService : IProductService
         product.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
 
+        await NotifyProductAsync("UPDATED", id, ct);
         return await GetByIdAsync(id, includeInactive: true, ct);
     }
 
@@ -405,6 +418,7 @@ public sealed class ProductService : IProductService
 
         _db.ProductVariants.Add(variant);
         await _db.SaveChangesAsync(ct);
+        await NotifyProductAsync("VARIANT_ADDED", productId, ct);
         return MapVariant(variant);
     }
 
@@ -434,6 +448,7 @@ public sealed class ProductService : IProductService
         variant.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync(ct);
+        await NotifyProductAsync("VARIANT_UPDATED", variant.ProductId, ct);
         return MapVariant(variant);
     }
 
@@ -449,7 +464,17 @@ public sealed class ProductService : IProductService
         product.Status = normalized;
         product.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
+        await NotifyProductAsync("STATUS_UPDATED", id, ct);
         return await GetByIdAsync(id, includeInactive: true, ct);
+    }
+
+    private async Task NotifyProductAsync(string action, long productId, CancellationToken ct)
+    {
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("PRODUCTS", action, productId, ct);
+        }
+        _adminRealtime?.Publish("PRODUCTS", action, productId.ToString(), $"Sản phẩm #{productId} vừa được cập nhật.");
     }
 
     public async Task DeleteImageAsync(long productId, long imageId, CancellationToken ct = default)

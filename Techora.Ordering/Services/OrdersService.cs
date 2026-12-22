@@ -50,17 +50,23 @@ public sealed class OrdersService : IOrdersService
     private readonly IStockReservationService _stockReservation;
     private readonly IVoucherService _voucherService;
     private readonly ICacheStore _cache;
+    private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
+    private readonly IAdminRealtimeNotifier? _adminRealtime;
 
     public OrdersService(
         IOrderingDbContext db,
         IStockReservationService stockReservation,
         IVoucherService voucherService,
-        ICacheStore cache)
+        ICacheStore cache,
+        IStorefrontRealtimeNotifier? storefrontRealtime = null,
+        IAdminRealtimeNotifier? adminRealtime = null)
     {
         _db = db;
         _stockReservation = stockReservation;
         _voucherService = voucherService;
         _cache = cache;
+        _storefrontRealtime = storefrontRealtime;
+        _adminRealtime = adminRealtime;
     }
 
     public async Task<CreateOrderResponseDto> CreateOrderAsync(
@@ -343,6 +349,7 @@ public sealed class OrdersService : IOrdersService
             await tx.CommitAsync(ct);
         }
 
+        await NotifyOrderRealtimeAsync(order, "CREATED", "INVENTORY", ct);
         return BuildCreateOrderResponse(order, orderItems.Count);
     }
 
@@ -474,6 +481,7 @@ public sealed class OrdersService : IOrdersService
             await tx.CommitAsync(ct);
         }
 
+        await NotifyOrderRealtimeAsync(order, "CANCELLED", "INVENTORY", ct);
         return new CancelOrderResponseDto(
             order.OrderId,
             order.OrderCode,
@@ -644,6 +652,7 @@ public sealed class OrdersService : IOrdersService
         }
 
         await _db.SaveChangesAsync(ct);
+        await NotifyOrderRealtimeAsync(order, "CONFIRMED", null, ct);
 
         return new ConfirmOrderResponseDto(
             order.OrderId,
@@ -685,6 +694,7 @@ public sealed class OrdersService : IOrdersService
         }
 
         await _db.SaveChangesAsync(ct);
+        await NotifyOrderRealtimeAsync(order, "PREPARING", null, ct);
         return await BuildOrderDetailDtoAsync(order, ct);
     }
 
@@ -719,6 +729,7 @@ public sealed class OrdersService : IOrdersService
         }
 
         await _db.SaveChangesAsync(ct);
+        await NotifyOrderRealtimeAsync(order, "PICKED_UP", "INVENTORY", ct);
 
         return new PackExportOrderResponseDto(
             order.OrderId,
@@ -871,7 +882,22 @@ public sealed class OrdersService : IOrdersService
         {
             await tx.CommitAsync(ct);
         }
+        await NotifyOrderRealtimeAsync(order, "RETURN_RECEIVED", "INVENTORY", ct);
         return await BuildOrderDetailDtoAsync(order, ct);
+    }
+
+    private async Task NotifyOrderRealtimeAsync(OrderEntity order, string action, string? extraCatalogDomain, CancellationToken ct)
+    {
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyUserOrderUpdatedAsync(
+                order.UserId, order.OrderId, order.OrderCode, order.Status, order.PaymentStatus, ct);
+            if (!string.IsNullOrEmpty(extraCatalogDomain))
+            {
+                await _storefrontRealtime.NotifyCatalogUpdatedAsync(extraCatalogDomain, action, order.OrderId, ct);
+            }
+        }
+        _adminRealtime?.Publish("ORDERS", action, order.OrderCode, $"Đơn hàng {order.OrderCode} vừa cập nhật ({order.Status}).");
     }
 
     private async Task<OrderEntity> FindOrderByCodeOrIdAsync(string orderCodeOrId, CancellationToken ct)

@@ -8,6 +8,7 @@ using Techora.Commerce.Services;
 using Techora.Ordering.Data;
 using Techora.Ordering.Entities;
 using Techora.Ordering.DTOs;
+using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 
 namespace Techora.Ordering.Services;
@@ -27,11 +28,19 @@ public sealed class ReturnService : IReturnService
     private const int ReturnWindowDays = 7;
     private readonly IOrderingDbContext _db;
     private readonly IStockReservationService _stockReservation;
+    private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
+    private readonly IAdminRealtimeNotifier? _adminRealtime;
 
-    public ReturnService(IOrderingDbContext db, IStockReservationService stockReservation)
+    public ReturnService(
+        IOrderingDbContext db,
+        IStockReservationService stockReservation,
+        IStorefrontRealtimeNotifier? storefrontRealtime = null,
+        IAdminRealtimeNotifier? adminRealtime = null)
     {
         _db = db;
         _stockReservation = stockReservation;
+        _storefrontRealtime = storefrontRealtime;
+        _adminRealtime = adminRealtime;
     }
 
     public async Task<List<AdminReturnItemResponseDto>> GetMyReturnsAsync(long userId, CancellationToken ct)
@@ -100,6 +109,7 @@ public sealed class ReturnService : IReturnService
 
         _db.ReturnRequests.Add(ret);
         await _db.SaveChangesAsync(ct);
+        _adminRealtime?.Publish("RETURNS", "CREATED", order.OrderCode, $"Khách gửi yêu cầu đổi trả cho đơn {order.OrderCode}.");
 
         return new CreateReturnResponseDto(
             ret.ReturnId,
@@ -286,6 +296,17 @@ public sealed class ReturnService : IReturnService
             {
                 await tx.CommitAsync(ct);
             }
+
+            if (_storefrontRealtime is not null)
+            {
+                await _storefrontRealtime.NotifyUserOrderUpdatedAsync(
+                    ret.RequestedByUserId, ret.OrderId, ret.Order.OrderCode, ret.Order.Status, ret.Order.PaymentStatus, ct);
+                if (restockedCount > 0)
+                {
+                    await _storefrontRealtime.NotifyCatalogUpdatedAsync("INVENTORY", "RETURN_RESTOCKED", ret.OrderId, ct);
+                }
+            }
+            _adminRealtime?.Publish("RETURNS", "APPROVED", ret.Order.OrderCode, $"Đã duyệt đổi trả đơn {ret.Order.OrderCode}.");
 
             return new InspectReturnResponseDto(
                 ret.ReturnId,

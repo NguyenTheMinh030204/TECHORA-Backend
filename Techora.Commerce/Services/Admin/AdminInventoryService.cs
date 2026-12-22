@@ -31,11 +31,19 @@ public sealed class AdminInventoryService : IAdminInventoryService
 {
     private readonly ICommerceDbContext _db;
     private readonly IStockReservationService _stockReservation;
+    private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
+    private readonly IAdminRealtimeNotifier? _adminRealtime;
 
-    public AdminInventoryService(ICommerceDbContext db, IStockReservationService stockReservation)
+    public AdminInventoryService(
+        ICommerceDbContext db,
+        IStockReservationService stockReservation,
+        IStorefrontRealtimeNotifier? storefrontRealtime = null,
+        IAdminRealtimeNotifier? adminRealtime = null)
     {
         _db = db;
         _stockReservation = stockReservation;
+        _storefrontRealtime = storefrontRealtime;
+        _adminRealtime = adminRealtime;
     }
 
     public async Task<AdminInventoryListResponseDto> GetInventoriesAsync(
@@ -245,6 +253,12 @@ public sealed class AdminInventoryService : IAdminInventoryService
         });
 
         await _db.SaveChangesAsync(ct);
+
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("INVENTORY", "ADJUSTED", variant.ProductId, ct);
+        }
+        _adminRealtime?.Publish("INVENTORY", "ADJUSTED", variant.Sku, $"Đã điều chỉnh tồn kho {variant.Sku} -> {qtyActual}.");
 
         var availableQty = Math.Max(0, qtyActual - reservedQty);
         return new InventoryAdjustmentResponseDto(

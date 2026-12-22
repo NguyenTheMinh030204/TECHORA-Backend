@@ -402,6 +402,7 @@ app.UseAuthorization();
 app.MapGet("/health", () => Results.Ok(ApiResponse<object>.Ok("TECHORA .NET API is healthy", new { status = "UP" })));
 app.MapControllers();
 app.MapHub<ChatHub>("/hubs/chat");
+app.MapHub<StorefrontHub>("/hubs/storefront");
 
 await DatabaseInitializer.InitializeAsync(app.Services, app.Environment);
 

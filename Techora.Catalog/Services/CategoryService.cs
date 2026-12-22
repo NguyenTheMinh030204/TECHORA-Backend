@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Techora.Catalog.Data;
 using Techora.Catalog.Entities;
 using Techora.Catalog.DTOs;
+using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 
 namespace Techora.Catalog.Services;
@@ -21,8 +22,13 @@ public interface ICategoryService
 public sealed partial class CategoryService : ICategoryService
 {
     private readonly ICatalogDbContext _db;
+    private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
 
-    public CategoryService(ICatalogDbContext db) => _db = db;
+    public CategoryService(ICatalogDbContext db, IStorefrontRealtimeNotifier? storefrontRealtime = null)
+    {
+        _db = db;
+        _storefrontRealtime = storefrontRealtime;
+    }
 
     public async Task<List<CategoryItemDto>> GetTreeAsync(bool includeHidden, CancellationToken ct = default)
     {
@@ -148,6 +154,10 @@ public sealed partial class CategoryService : ICategoryService
 
         _db.Categories.Add(entity);
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("CATEGORIES", "CREATED", entity.CategoryId, ct);
+        }
         return await GetByIdAsync(entity.CategoryId, includeHidden: true, ct);
     }
 
@@ -200,6 +210,10 @@ public sealed partial class CategoryService : ICategoryService
         entity.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("CATEGORIES", "UPDATED", entity.CategoryId, ct);
+        }
         return await GetByIdAsync(entity.CategoryId, includeHidden: true, ct);
     }
 
@@ -220,6 +234,10 @@ public sealed partial class CategoryService : ICategoryService
 
         _db.Categories.Remove(entity);
         await _db.SaveChangesAsync(ct);
+        if (_storefrontRealtime is not null)
+        {
+            await _storefrontRealtime.NotifyCatalogUpdatedAsync("CATEGORIES", "DELETED", id, ct);
+        }
     }
 
     private static JsonElement? ParseJson(string? raw)
