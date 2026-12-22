@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Techora.Catalog.Entities;
 using Techora.Commerce.Entities;
 using Techora.Identity.Entities;
@@ -32,5 +33,6 @@ public interface IOrderingDbContext
     DbSet<OutboxEventEntity> OutboxEvents { get; }
 
     void AddOrderNotification(long userId, long orderId, string title, string content, DateTime createdAt);
+    DatabaseFacade Database { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

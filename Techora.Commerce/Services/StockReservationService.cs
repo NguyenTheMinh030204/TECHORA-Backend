@@ -20,6 +20,12 @@ public interface IStockReservationService
         long orderId, long? operatorUserId, string? exportNote, CancellationToken ct = default);
 
     Task<int> ReleaseExpiredReservationsAsync(CancellationToken ct = default);
+
+    Task<(bool Adjusted, int QtyBefore, int ReservedQty)> TryAdjustOnHandAsync(
+        long variantId, int actualCount, DateTime now, CancellationToken ct = default);
+
+    Task<int?> RestockOnHandAsync(
+        long variantId, int qty, DateTime now, CancellationToken ct = default);
 }
 
 public sealed class StockReservationService : IStockReservationService
@@ -49,103 +55,169 @@ public sealed class StockReservationService : IStockReservationService
             return Task.FromResult(true);
         }
 
-        return _resilience.ExecuteAsync(async token =>
-        {
-            var isRelational = _db.Database.IsRelational();
-            if (!isRelational)
-            {
-                await InMemoryMutationLock.WaitAsync(token);
-            }
-
-            try
-            {
-                if (isRelational)
-                {
-                    await using var tx = await _db.Database.BeginTransactionAsync(token);
-                    var ok = await ReserveInternalAsync(orderId, items, expireMinutes, isRelational: true, token);
-                    if (ok)
-                    {
-                        await tx.CommitAsync(token);
-                    }
-                    else
-                    {
-                        await tx.RollbackAsync(token);
-                    }
-                    return ok;
-                }
-
-                return await ReserveInternalAsync(orderId, items, expireMinutes, isRelational: false, token);
-            }
-            finally
-            {
-                if (!isRelational)
-                {
-                    InMemoryMutationLock.Release();
-                }
-            }
-        }, ct);
+        return _resilience.ExecuteAsync(
+            token => ExecuteMutationAsync(
+                isRelational => ReserveInternalAsync(orderId, items, expireMinutes, isRelational, token),
+                commitWhen: ok => ok,
+                token),
+            ct);
     }
 
     public Task<bool> ReleaseStockForOrderAsync(long orderId, string reason, CancellationToken ct = default) =>
-        _resilience.ExecuteAsync(async token =>
-        {
-            var isRelational = _db.Database.IsRelational();
-            if (!isRelational)
-            {
-                await InMemoryMutationLock.WaitAsync(token);
-            }
-
-            try
-            {
-                if (isRelational)
-                {
-                    await using var tx = await _db.Database.BeginTransactionAsync(token);
-                    var released = await ReleaseInternalAsync(orderId, reason, isRelational: true, token);
-                    await tx.CommitAsync(token);
-                    return released;
-                }
-
-                return await ReleaseInternalAsync(orderId, reason, isRelational: false, token);
-            }
-            finally
-            {
-                if (!isRelational)
-                {
-                    InMemoryMutationLock.Release();
-                }
-            }
-        }, ct);
+        _resilience.ExecuteAsync(
+            token => ExecuteMutationAsync(
+                isRelational => ReleaseInternalAsync(orderId, reason, isRelational, token),
+                commitWhen: _ => true,
+                token),
+            ct);
 
     public Task<List<ExportedStockItemDto>> ExportStockForOrderAsync(
         long orderId, long? operatorUserId, string? exportNote, CancellationToken ct = default) =>
-        _resilience.ExecuteAsync(async token =>
+        _resilience.ExecuteAsync(
+            token => ExecuteMutationAsync(
+                isRelational => ExportInternalAsync(orderId, operatorUserId, exportNote, isRelational, token),
+                commitWhen: _ => true,
+                token),
+            ct);
+
+    public Task<(bool Adjusted, int QtyBefore, int ReservedQty)> TryAdjustOnHandAsync(
+        long variantId, int actualCount, DateTime now, CancellationToken ct = default) =>
+        _resilience.ExecuteAsync(
+            token => ExecuteMutationAsync<(bool Adjusted, int QtyBefore, int ReservedQty)>(
+                async isRelational =>
+                {
+                    var inv = await _db.Inventories.FirstOrDefaultAsync(i => i.VariantId == variantId, token);
+                    if (inv is null)
+                    {
+                        inv = new InventoryEntity
+                        {
+                            VariantId = variantId,
+                            OnHandQty = 0,
+                            ReservedQty = 0,
+                            MinThreshold = 5,
+                            UpdatedAt = now
+                        };
+                        _db.Inventories.Add(inv);
+                        await _db.SaveChangesAsync(token);
+                    }
+
+                    var qtyBefore = inv.OnHandQty;
+                    var reservedQty = inv.ReservedQty;
+
+                    if (isRelational)
+                    {
+                        var updated = await _db.Database.ExecuteSqlInterpolatedAsync(
+                            $"""
+                             UPDATE inventories
+                             SET on_hand_qty = {actualCount}, updated_at = {now}
+                             WHERE variant_id = {variantId} AND reserved_qty <= {actualCount}
+                             """, token);
+                        if (updated == 0)
+                        {
+                            var latest = await _db.Inventories.AsNoTracking().FirstOrDefaultAsync(i => i.VariantId == variantId, token);
+                            return (false, latest?.OnHandQty ?? qtyBefore, latest?.ReservedQty ?? reservedQty);
+                        }
+                        return (true, qtyBefore, reservedQty);
+                    }
+
+                    if (actualCount < reservedQty)
+                    {
+                        return (false, qtyBefore, reservedQty);
+                    }
+
+                    inv.OnHandQty = actualCount;
+                    inv.UpdatedAt = now;
+                    await _db.SaveChangesAsync(token);
+                    return (true, qtyBefore, reservedQty);
+                },
+                commitWhen: res => res.Adjusted,
+                token),
+            ct);
+
+    public Task<int?> RestockOnHandAsync(
+        long variantId, int qty, DateTime now, CancellationToken ct = default)
+    {
+        if (qty <= 0)
         {
-            var isRelational = _db.Database.IsRelational();
+            return Task.FromResult<int?>(null);
+        }
+
+        return _resilience.ExecuteAsync(
+            token => ExecuteMutationAsync<int?>(
+                async isRelational =>
+                {
+                    var inv = await _db.Inventories.FirstOrDefaultAsync(i => i.VariantId == variantId, token);
+                    if (inv is null)
+                    {
+                        return null;
+                    }
+
+                    var qtyBefore = inv.OnHandQty;
+                    if (isRelational)
+                    {
+                        await _db.Database.ExecuteSqlInterpolatedAsync(
+                            $"""
+                             UPDATE inventories
+                             SET on_hand_qty = on_hand_qty + {qty}, updated_at = {now}
+                             WHERE variant_id = {variantId}
+                             """, token);
+                        return qtyBefore;
+                    }
+
+                    inv.OnHandQty += qty;
+                    inv.UpdatedAt = now;
+                    await _db.SaveChangesAsync(token);
+                    return qtyBefore;
+                },
+                commitWhen: _ => true,
+                token),
+            ct);
+    }
+
+    private async Task<T> ExecuteMutationAsync<T>(
+        Func<bool, Task<T>> action,
+        Func<T, bool> commitWhen,
+        CancellationToken ct)
+    {
+        var isRelational = _db.Database.IsRelational();
+        if (!isRelational)
+        {
+            await InMemoryMutationLock.WaitAsync(ct);
+        }
+
+        try
+        {
+            if (isRelational)
+            {
+                // Nếu caller đã mở transaction (ví dụ OrdersService), dùng chung để giữ nguyên tính nguyên tử.
+                if (_db.Database.CurrentTransaction is not null)
+                {
+                    return await action(true);
+                }
+
+                await using var tx = await _db.Database.BeginTransactionAsync(ct);
+                var result = await action(true);
+                if (commitWhen(result))
+                {
+                    await tx.CommitAsync(ct);
+                }
+                else
+                {
+                    await tx.RollbackAsync(ct);
+                }
+                return result;
+            }
+
+            return await action(false);
+        }
+        finally
+        {
             if (!isRelational)
             {
-                await InMemoryMutationLock.WaitAsync(token);
+                InMemoryMutationLock.Release();
             }
-
-            try
-            {
-                if (isRelational)
-                {
-                    await using var tx = await _db.Database.BeginTransactionAsync(token);
-                    var exported = await ExportInternalAsync(orderId, operatorUserId, exportNote, isRelational: true, token);
-                    await tx.CommitAsync(token);
-                    return exported;
-                }
-
-                return await ExportInternalAsync(orderId, operatorUserId, exportNote, isRelational: false, token);
-            }
-            finally
-            {
-                if (!isRelational)
-                {
-                    InMemoryMutationLock.Release();
-                }
-            }
-        }, ct);
+        }
+    }
 
     public async Task<int> ReleaseExpiredReservationsAsync(CancellationToken ct = default)
     {

@@ -4,6 +4,7 @@ using Techora.Identity.Entities;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Techora.Commerce.Services;
 using Techora.Ordering.Data;
 using Techora.Ordering.Entities;
 using Techora.Ordering.DTOs;
@@ -25,8 +26,13 @@ public sealed class ReturnService : IReturnService
 {
     private const int ReturnWindowDays = 7;
     private readonly IOrderingDbContext _db;
+    private readonly IStockReservationService _stockReservation;
 
-    public ReturnService(IOrderingDbContext db) => _db = db;
+    public ReturnService(IOrderingDbContext db, IStockReservationService stockReservation)
+    {
+        _db = db;
+        _stockReservation = stockReservation;
+    }
 
     public async Task<List<AdminReturnItemResponseDto>> GetMyReturnsAsync(long userId, CancellationToken ct)
     {
@@ -188,24 +194,62 @@ public sealed class ReturnService : IReturnService
         var restockedCount = 0;
         if (targetStatus == "APPROVED")
         {
-            ret.ApprovedAt = now;
-            ret.RefundAmount = request.RefundAmount is > 0 ? request.RefundAmount.Value : ret.Order.FinalAmount;
+            if (request.RefundAmount.HasValue && (request.RefundAmount.Value <= 0 || request.RefundAmount.Value > ret.Order.FinalAmount))
+            {
+                throw AppException.BadRequest(
+                    "Số tiền hoàn trả phải lớn hơn 0 và không được vượt quá giá trị đơn hàng.",
+                    "INVALID_REQUEST");
+            }
+
+            var orderedQtyByVariant = ret.Order.Items
+                .GroupBy(i => i.VariantId)
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
 
             var itemsToRestock = request.RestockItems is { Count: > 0 }
                 ? request.RestockItems
                 : ret.Order.Items.Select(i => new RestockItemRequest(i.VariantId, i.Quantity, Intact: true)).ToList();
 
+            var requestedQtyByVariant = new Dictionary<long, int>();
+            foreach (var ri in itemsToRestock)
+            {
+                if (ri.Quantity <= 0 || !orderedQtyByVariant.TryGetValue(ri.VariantId, out var maxQty))
+                {
+                    throw AppException.BadRequest(
+                        $"Sản phẩm hoàn kho không hợp lệ (VariantId #{ri.VariantId}, số lượng {ri.Quantity}).",
+                        "INVALID_REQUEST");
+                }
+                requestedQtyByVariant[ri.VariantId] = requestedQtyByVariant.GetValueOrDefault(ri.VariantId) + ri.Quantity;
+                if (requestedQtyByVariant[ri.VariantId] > maxQty)
+                {
+                    throw AppException.BadRequest(
+                        $"Số lượng hoàn kho cho biến thể #{ri.VariantId} vượt quá số lượng đã mua trong đơn.",
+                        "INVALID_REQUEST");
+                }
+            }
+
+            ret.ApprovedAt = now;
+            ret.RefundAmount = request.RefundAmount is > 0 ? request.RefundAmount.Value : ret.Order.FinalAmount;
             ret.RestockedItemsJson = JsonSerializer.Serialize(itemsToRestock);
+
+            await using var tx = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+            var variantIds = itemsToRestock.Select(x => x.VariantId).Distinct().ToList();
+            var invMap = await _db.Inventories
+                .AsNoTracking()
+                .Where(i => variantIds.Contains(i.VariantId))
+                .ToDictionaryAsync(i => i.VariantId, i => i.OnHandQty, ct);
 
             foreach (var ri in itemsToRestock)
             {
-                var inv = await _db.Inventories.FirstOrDefaultAsync(i => i.VariantId == ri.VariantId, ct);
-                var qtyBefore = inv?.OnHandQty ?? 0;
-                if (ri.Intact && inv is not null)
+                var qtyBefore = invMap.GetValueOrDefault(ri.VariantId, 0);
+                if (ri.Intact)
                 {
-                    inv.OnHandQty += ri.Quantity;
-                    inv.UpdatedAt = now;
-                    restockedCount++;
+                    var updatedBefore = await _stockReservation.RestockOnHandAsync(ri.VariantId, ri.Quantity, now, ct);
+                    if (updatedBefore.HasValue)
+                    {
+                        qtyBefore = updatedBefore.Value;
+                        restockedCount++;
+                    }
                 }
 
                 _db.InventoryTransactions.Add(new InventoryTransactionEntity
@@ -226,6 +270,33 @@ public sealed class ReturnService : IReturnService
             ret.Order.PaymentStatus = "REFUNDED";
             ret.Order.RefundedAt = now;
             ret.Order.UpdatedAt = now;
+
+            _db.AuditLogs.Add(new AuditLogEntity
+            {
+                UserId = staffUserId,
+                Action = "INSPECT_RETURN",
+                EntityName = "ReturnRequests",
+                EntityId = ret.ReturnId.ToString(CultureInfo.InvariantCulture),
+                NewValue = $"status: {ret.Status}, refund: {ret.RefundAmount}",
+                CreatedAt = now
+            });
+
+            await _db.SaveChangesAsync(ct);
+            if (tx is not null)
+            {
+                await tx.CommitAsync(ct);
+            }
+
+            return new InspectReturnResponseDto(
+                ret.ReturnId,
+                ret.OrderId,
+                ret.Order.OrderCode,
+                ret.Status,
+                ret.InspectionResult,
+                ret.RefundAmount,
+                ret.RejectReason,
+                restockedCount,
+                OrderStateMachine.FormatIsoUtc(now));
         }
         else if (targetStatus == "REJECTED")
         {

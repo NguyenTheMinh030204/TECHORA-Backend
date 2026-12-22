@@ -205,19 +205,18 @@ public sealed class OrdersService : IOrdersService
         // Kiểm tra và áp dụng voucher nếu khách có nhập.
         long? voucherId = null;
         var voucherDiscount = 0m;
-        VoucherEntity? voucherEntity = null;
         if (!string.IsNullOrWhiteSpace(request.VoucherCode))
         {
             var applied = await _voucherService.ApplyVoucherAsync(
                 new ApplyVoucherRequest(request.VoucherCode.Trim(), subtotal), ct);
             voucherId = applied.VoucherId;
             voucherDiscount = applied.DiscountAmount;
-            voucherEntity = await _db.Vouchers.FirstOrDefaultAsync(v => v.VoucherId == voucherId.Value, ct);
         }
 
-        var shippingFee = request.ShippingFee is >= 0
-            ? request.ShippingFee.Value
-            : (string.Equals(request.ShippingMethod, "express", StringComparison.OrdinalIgnoreCase) ? 50000m : 0m);
+        // Phí vận chuyển luôn tính phía server theo phương thức giao hàng, bỏ qua giá trị client gửi.
+        var shippingFee = string.Equals(request.ShippingMethod, "express", StringComparison.OrdinalIgnoreCase)
+            ? 50000m
+            : 0m;
         var finalAmount = Math.Max(0m, subtotal - voucherDiscount + shippingFee);
 
         var paymentMethod = string.IsNullOrWhiteSpace(request.PaymentMethod)
@@ -247,31 +246,57 @@ public sealed class OrdersService : IOrdersService
             UpdatedAt = now
         };
 
+        var isRelational = _db.Database.IsRelational();
+        await using var tx = isRelational ? await _db.Database.BeginTransactionAsync(ct) : null;
+
         _db.Orders.Add(order);
         await _db.SaveChangesAsync(ct);
 
-        // Giữ hàng trong kho; nếu không đủ tồn thì xóa đơn tạm và báo lỗi.
         var reserved = await _stockReservation.ReserveStockForOrderAsync(
             order.OrderId, groupedItems, DefaultReservationMinutes, ct);
         if (!reserved)
         {
-            _db.Orders.Remove(order);
-            await _db.SaveChangesAsync(ct);
+            if (tx is not null)
+            {
+                await tx.RollbackAsync(ct);
+            }
+            else
+            {
+                _db.Orders.Remove(order);
+                await _db.SaveChangesAsync(ct);
+            }
+
             throw AppException.BadRequest(
                 "Một hoặc nhiều sản phẩm trong đơn hàng không đủ tồn kho khả dụng!",
                 "INSUFFICIENT_STOCK");
+        }
+
+        if (voucherId.HasValue)
+        {
+            var incremented = await _voucherService.TryIncrementUsageAsync(voucherId.Value, now, ct);
+            if (!incremented)
+            {
+                if (tx is not null)
+                {
+                    await tx.RollbackAsync(ct);
+                }
+                else
+                {
+                    await _stockReservation.ReleaseStockForOrderAsync(order.OrderId, "Voucher hết lượt sử dụng", ct);
+                    _db.Orders.Remove(order);
+                    await _db.SaveChangesAsync(ct);
+                }
+
+                throw AppException.BadRequest(
+                    "Mã giảm giá đã hết lượt sử dụng hoặc hết hiệu lực!",
+                    "ERR_VOUCHER_LIMIT_REACHED");
+            }
         }
 
         foreach (var oi in orderItems)
         {
             oi.OrderId = order.OrderId;
             _db.OrderItems.Add(oi);
-        }
-
-        if (voucherEntity is not null)
-        {
-            voucherEntity.UsedCount++;
-            voucherEntity.UpdatedAt = now;
         }
 
         _db.OrderStatusHistories.Add(new OrderStatusHistoryEntity
@@ -313,6 +338,11 @@ public sealed class OrdersService : IOrdersService
         }
 
         await _db.SaveChangesAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
+
         return BuildCreateOrderResponse(order, orderItems.Count);
     }
 
@@ -391,18 +421,6 @@ public sealed class OrdersService : IOrdersService
         var reason = request.Reason!.Trim();
         order.CancelReason = reason;
 
-        var stockReleased = await _stockReservation.ReleaseStockForOrderAsync(order.OrderId, reason, ct);
-
-        if (order.VoucherId.HasValue)
-        {
-            var voucher = await _db.Vouchers.FirstOrDefaultAsync(v => v.VoucherId == order.VoucherId.Value, ct);
-            if (voucher is not null && voucher.UsedCount > 0)
-            {
-                voucher.UsedCount--;
-                voucher.UpdatedAt = now;
-            }
-        }
-
         if (order.PaymentStatus is "PAID" or "CUSTOMER_CONFIRMED")
         {
             order.PaymentStatus = "REFUND_PENDING";
@@ -429,7 +447,18 @@ public sealed class OrdersService : IOrdersService
             sh.UpdatedAt = now;
         }
 
+        await using var tx = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+        // Chuyển trạng thái và kiểm tra Version trước khi nhả kho để tránh race condition với luồng thanh toán.
         OrderStateMachine.TransitionOrder(_db, order, "CANCELLED", requesterUserId, reason, now);
+        await _db.SaveChangesAsync(ct);
+
+        var stockReleased = await _stockReservation.ReleaseStockForOrderAsync(order.OrderId, reason, ct);
+        if (order.VoucherId.HasValue)
+        {
+            await _voucherService.DecrementUsageIfPossibleAsync(order.VoucherId.Value, now, ct);
+        }
+
         OrderStateMachine.EnqueueOutbox(
             _db,
             "Order",
@@ -440,6 +469,10 @@ public sealed class OrdersService : IOrdersService
             now);
 
         await _db.SaveChangesAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
 
         return new CancelOrderResponseDto(
             order.OrderId,
@@ -492,6 +525,7 @@ public sealed class OrdersService : IOrdersService
 
         var query = _db.Orders
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(o => o.Items)
             .Include(o => o.Shipments)
             .AsQueryable();
@@ -790,14 +824,23 @@ public sealed class OrdersService : IOrdersService
         var now = DateTime.UtcNow;
         var isIntact = !string.Equals(condition, "DAMAGED", StringComparison.OrdinalIgnoreCase);
 
+        await using var tx = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+        var invMap = await _db.Inventories
+            .AsNoTracking()
+            .Where(i => order.Items.Select(x => x.VariantId).Contains(i.VariantId))
+            .ToDictionaryAsync(i => i.VariantId, i => i.OnHandQty, ct);
+
         foreach (var item in order.Items)
         {
-            var inv = await _db.Inventories.FirstOrDefaultAsync(i => i.VariantId == item.VariantId, ct);
-            var qtyBefore = inv?.OnHandQty ?? 0;
-            if (isIntact && inv is not null)
+            var qtyBefore = invMap.GetValueOrDefault(item.VariantId, 0);
+            if (isIntact)
             {
-                inv.OnHandQty += item.Quantity;
-                inv.UpdatedAt = now;
+                var updatedBefore = await _stockReservation.RestockOnHandAsync(item.VariantId, item.Quantity, now, ct);
+                if (updatedBefore.HasValue)
+                {
+                    qtyBefore = updatedBefore.Value;
+                }
             }
 
             _db.InventoryTransactions.Add(new InventoryTransactionEntity
@@ -824,6 +867,10 @@ public sealed class OrdersService : IOrdersService
 
         OrderStateMachine.TransitionOrder(_db, order, "CANCELLED", staffUserId, note ?? "Đã nhận hàng hoàn kho MB04", now);
         await _db.SaveChangesAsync(ct);
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
         return await BuildOrderDetailDtoAsync(order, ct);
     }
 

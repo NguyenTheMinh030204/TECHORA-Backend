@@ -21,15 +21,18 @@ public sealed class OrderExpirationProcessor : IOrderExpirationProcessor
 {
     private readonly IOrderingDbContext _db;
     private readonly IStockReservationService _stockReservation;
+    private readonly IVoucherService _voucherService;
     private readonly ILogger<OrderExpirationProcessor> _logger;
 
     public OrderExpirationProcessor(
         IOrderingDbContext db,
         IStockReservationService stockReservation,
+        IVoucherService voucherService,
         ILogger<OrderExpirationProcessor> logger)
     {
         _db = db;
         _stockReservation = stockReservation;
+        _voucherService = voucherService;
         _logger = logger;
     }
 
@@ -68,26 +71,29 @@ public sealed class OrderExpirationProcessor : IOrderExpirationProcessor
             }
 
             const string reason = "Tự động hủy đơn do quá thời hạn thanh toán 30 phút";
-            await _stockReservation.ReleaseStockForOrderAsync(order.OrderId, reason, ct);
+            await using var tx = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
 
-            if (order.VoucherId.HasValue)
-            {
-                var voucher = await _db.Vouchers.FirstOrDefaultAsync(v => v.VoucherId == order.VoucherId.Value, ct);
-                if (voucher is not null && voucher.UsedCount > 0)
-                {
-                    voucher.UsedCount--;
-                    voucher.UpdatedAt = now;
-                }
-            }
-
+            // Lưu trạng thái hủy + check Version trước khi nhả kho trong cùng transaction.
             order.PaymentStatus = "EXPIRED";
             order.CancelReason = reason;
             OrderStateMachine.TransitionOrder(_db, order, "CANCELLED", null, reason, now);
+            await _db.SaveChangesAsync(ct);
+
+            await _stockReservation.ReleaseStockForOrderAsync(order.OrderId, reason, ct);
+            if (order.VoucherId.HasValue)
+            {
+                await _voucherService.DecrementUsageIfPossibleAsync(order.VoucherId.Value, now, ct);
+            }
+
             OrderStateMachine.EnqueueOutbox(
                 _db, "Order", order.OrderId.ToString(), "ORDER_EXPIRED", "techora.orders.events",
                 new { order.OrderId, order.OrderCode, Reason = reason }, now);
 
             await _db.SaveChangesAsync(ct);
+            if (tx is not null)
+            {
+                await tx.CommitAsync(ct);
+            }
             cancelledCount++;
             _logger.LogInformation("Auto-cancelled expired order #{OrderCode} and released stock.", order.OrderCode);
         }

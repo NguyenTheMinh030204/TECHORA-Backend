@@ -18,10 +18,13 @@ public interface IVoucherService
         int page, int size, string? keyword, string? status, CancellationToken ct);
     Task<CreateVoucherResponseDto> CreateVoucherAsync(long adminUserId, CreateVoucherRequest request, CancellationToken ct);
     Task<ToggleVoucherResponseDto> ToggleVoucherAsync(long adminUserId, long id, CancellationToken ct);
+    Task<bool> TryIncrementUsageAsync(long voucherId, DateTime now, CancellationToken ct = default);
+    Task DecrementUsageIfPossibleAsync(long voucherId, DateTime now, CancellationToken ct = default);
 }
 
 public sealed class VoucherService : IVoucherService
 {
+    private static readonly SemaphoreSlim InMemoryVoucherLock = new(1, 1);
     private readonly ICommerceDbContext _db;
 
     public VoucherService(ICommerceDbContext db) => _db = db;
@@ -325,6 +328,78 @@ public sealed class VoucherService : IVoucherService
             voucher.VoucherCode,
             voucher.IsActive,
             FormatIsoUtc(voucher.UpdatedAt)!);
+    }
+
+    public async Task<bool> TryIncrementUsageAsync(long voucherId, DateTime now, CancellationToken ct = default)
+    {
+        if (_db.Database.IsRelational())
+        {
+            // Cộng lượt dùng nguyên tử ngay tại DB để chặn đặt hàng đồng thời vượt UsageLimit.
+            var updated = await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                 UPDATE vouchers
+                 SET used_count = used_count + 1, updated_at = {now}
+                 WHERE voucher_id = {voucherId}
+                   AND is_active = 1
+                   AND (start_date IS NULL OR start_date <= {now})
+                   AND (end_date IS NULL OR end_date > {now})
+                   AND (usage_limit IS NULL OR used_count < usage_limit)
+                 """, ct);
+            return updated > 0;
+        }
+
+        await InMemoryVoucherLock.WaitAsync(ct);
+        try
+        {
+            var voucher = await _db.Vouchers.FirstOrDefaultAsync(v => v.VoucherId == voucherId, ct);
+            if (voucher is null
+                || !voucher.IsActive
+                || (voucher.StartDate.HasValue && now < voucher.StartDate.Value)
+                || (voucher.EndDate.HasValue && now >= voucher.EndDate.Value)
+                || (voucher.UsageLimit.HasValue && voucher.UsedCount >= voucher.UsageLimit.Value))
+            {
+                return false;
+            }
+
+            voucher.UsedCount++;
+            voucher.UpdatedAt = now;
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }
+        finally
+        {
+            InMemoryVoucherLock.Release();
+        }
+    }
+
+    public async Task DecrementUsageIfPossibleAsync(long voucherId, DateTime now, CancellationToken ct = default)
+    {
+        if (_db.Database.IsRelational())
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                 UPDATE vouchers
+                 SET used_count = GREATEST(0, used_count - 1), updated_at = {now}
+                 WHERE voucher_id = {voucherId} AND used_count > 0
+                 """, ct);
+            return;
+        }
+
+        await InMemoryVoucherLock.WaitAsync(ct);
+        try
+        {
+            var voucher = await _db.Vouchers.FirstOrDefaultAsync(v => v.VoucherId == voucherId, ct);
+            if (voucher is not null && voucher.UsedCount > 0)
+            {
+                voucher.UsedCount--;
+                voucher.UpdatedAt = now;
+                await _db.SaveChangesAsync(ct);
+            }
+        }
+        finally
+        {
+            InMemoryVoucherLock.Release();
+        }
     }
 
     private static string NormalizeDiscountType(string? rawType)

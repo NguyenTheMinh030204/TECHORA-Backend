@@ -30,8 +30,13 @@ public interface IAdminInventoryService
 public sealed class AdminInventoryService : IAdminInventoryService
 {
     private readonly ICommerceDbContext _db;
+    private readonly IStockReservationService _stockReservation;
 
-    public AdminInventoryService(ICommerceDbContext db) => _db = db;
+    public AdminInventoryService(ICommerceDbContext db, IStockReservationService stockReservation)
+    {
+        _db = db;
+        _stockReservation = stockReservation;
+    }
 
     public async Task<AdminInventoryListResponseDto> GetInventoriesAsync(
         int page, int size, string? keyword, string? status, bool lowStockOnly, CancellationToken ct)
@@ -85,16 +90,23 @@ public sealed class AdminInventoryService : IAdminInventoryService
 
         var items = rows.Select(MapInventoryItem).ToList();
 
-        // Tính tổng hợp tồn kho trên toàn bộ các dòng trong kho.
-        var allStats = await _db.Inventories
+        // Tính tổng hợp tồn kho trực tiếp bằng SQL aggregation.
+        var summaryRow = await _db.Inventories
             .AsNoTracking()
-            .Select(i => new { i.OnHandQty, i.ReservedQty, i.MinThreshold })
-            .ToListAsync(ct);
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                TotalOnHand = g.Sum(x => x.OnHandQty),
+                TotalReserved = g.Sum(x => x.ReservedQty),
+                TotalAvailable = g.Sum(x => x.OnHandQty > x.ReservedQty ? x.OnHandQty - x.ReservedQty : 0),
+                LowStockCount = g.Count(x => (x.OnHandQty - x.ReservedQty) <= x.MinThreshold)
+            })
+            .FirstOrDefaultAsync(ct);
 
-        var totalOnHand = allStats.Sum(x => x.OnHandQty);
-        var totalReserved = allStats.Sum(x => x.ReservedQty);
-        var totalAvailable = allStats.Sum(x => Math.Max(0, x.OnHandQty - x.ReservedQty));
-        var lowStockCount = allStats.Count(x => (x.OnHandQty - x.ReservedQty) <= x.MinThreshold);
+        var totalOnHand = summaryRow?.TotalOnHand ?? 0;
+        var totalReserved = summaryRow?.TotalReserved ?? 0;
+        var totalAvailable = summaryRow?.TotalAvailable ?? 0;
+        var lowStockCount = summaryRow?.LowStockCount ?? 0;
 
         var totalPages = (int)Math.Ceiling(total / (double)safeSize);
         return new AdminInventoryListResponseDto
@@ -191,35 +203,20 @@ public sealed class AdminInventoryService : IAdminInventoryService
 
         var operatorUser = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == operatorUserId, ct);
 
-        var inv = await _db.Inventories.FirstOrDefaultAsync(i => i.VariantId == variant.VariantId, ct);
-        if (inv is null)
-        {
-            inv = new InventoryEntity
-            {
-                VariantId = variant.VariantId,
-                OnHandQty = 0,
-                ReservedQty = 0,
-                MinThreshold = 5,
-                UpdatedAt = DateTime.UtcNow
-            };
-            _db.Inventories.Add(inv);
-            await _db.SaveChangesAsync(ct);
-        }
+        var now = DateTime.UtcNow;
+        var qtyActual = request.ActualCount.Value;
+        var (adjusted, qtyBefore, reservedQty) = await _stockReservation.TryAdjustOnHandAsync(
+            variant.VariantId, qtyActual, now, ct);
 
-        if (request.ActualCount.Value < inv.ReservedQty)
+        if (!adjusted)
         {
             throw AppException.BadRequest(
-                $"Lỗi toàn vẹn dữ liệu: Số lượng thực tế kiểm kê ({request.ActualCount.Value}) không được nhỏ hơn số lượng đang giữ chỗ cho khách (reserved_qty = {inv.ReservedQty})!",
+                $"Lỗi toàn vẹn dữ liệu: Số lượng thực tế kiểm kê ({qtyActual}) không được nhỏ hơn số lượng đang giữ chỗ cho khách (reserved_qty = {reservedQty})!",
                 "ERR_STOCK_ADJUST_INVALID");
         }
 
-        var qtyBefore = inv.OnHandQty;
-        var qtyActual = request.ActualCount.Value;
+        var inv = await _db.Inventories.AsNoTracking().FirstAsync(i => i.VariantId == variant.VariantId, ct);
         var qtyChange = qtyActual - qtyBefore;
-        var now = DateTime.UtcNow;
-
-        inv.OnHandQty = qtyActual;
-        inv.UpdatedAt = now;
 
         var formCode = $"MB05-{now:yyyyMMdd}-{RandomNumberGenerator.GetInt32(1000, 10000)}";
         var txn = new InventoryTransactionEntity
@@ -249,7 +246,7 @@ public sealed class AdminInventoryService : IAdminInventoryService
 
         await _db.SaveChangesAsync(ct);
 
-        var availableQty = Math.Max(0, qtyActual - inv.ReservedQty);
+        var availableQty = Math.Max(0, qtyActual - reservedQty);
         return new InventoryAdjustmentResponseDto(
             txn.TxnId,
             formCode,
@@ -259,7 +256,7 @@ public sealed class AdminInventoryService : IAdminInventoryService
             qtyBefore,
             qtyActual,
             qtyChange,
-            inv.ReservedQty,
+            reservedQty,
             availableQty,
             txn.Reason,
             FormatOperatorName(operatorUser, "Thủ kho", "Thủ kho"),
