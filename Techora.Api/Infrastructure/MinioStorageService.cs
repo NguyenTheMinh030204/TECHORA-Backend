@@ -7,12 +7,13 @@ using Minio.DataModel.Args;
 using Techora.Shared.Caching;
 using Techora.Catalog.DTOs;
 using Techora.Catalog.Services;
+using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 using Techora.Shared.Options;
 
 namespace Techora.Api.Infrastructure;
 
-public sealed class MinioStorageService : IStorageService
+public sealed class MinioStorageService : IStorageService, IMediaUrlResolver
 {
     // Không cho phép image/svg+xml để tránh Stored XSS khi phục vụ trực tiếp từ MinIO.
     private static readonly HashSet<string> AllowedMimeTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -44,6 +45,11 @@ public sealed class MinioStorageService : IStorageService
         string OriginalFileName,
         string ContentType,
         long FileSize);
+
+    private sealed record ConfirmedUploadRecord(
+        string UploadId,
+        string Bucket,
+        string PublicUrl);
 
     public MinioStorageService(
         IOptions<MinioOptions> options,
@@ -175,6 +181,11 @@ public sealed class MinioStorageService : IStorageService
 
         var publicUrl = $"{_options.PublicEndpoint.TrimEnd('/')}/{session.Bucket}/{session.ObjectKey}";
         await _cache.RemoveAsync(key, ct);
+        await _cache.SetAsync(
+            ConfirmedUploadKey(session.UploadId),
+            new ConfirmedUploadRecord(session.UploadId, session.Bucket, publicUrl),
+            TimeSpan.FromMinutes(30),
+            ct);
 
         return new StorageFileResponseDto(
             session.UploadId,
@@ -247,6 +258,11 @@ public sealed class MinioStorageService : IStorageService
         }
 
         var publicUrl = $"{_options.PublicEndpoint.TrimEnd('/')}/{bucket}/{objectKey}";
+        await _cache.SetAsync(
+            ConfirmedUploadKey(uploadId),
+            new ConfirmedUploadRecord(uploadId, bucket, publicUrl),
+            TimeSpan.FromMinutes(30),
+            ct);
         return new StorageFileResponseDto(
             uploadId,
             publicUrl,
@@ -261,6 +277,30 @@ public sealed class MinioStorageService : IStorageService
             0,
             "CONFIRMED");
     }
+
+    public async Task<string> ResolveConfirmedUploadUrlAsync(string uploadId, string expectedStorageType, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(uploadId))
+        {
+            throw AppException.BadRequest("Thiếu mã UploadId của ảnh đã tải lên.");
+        }
+
+        var normalizedType = NormalizeStorageType(expectedStorageType);
+        var expectedBucket = ResolveBucket(normalizedType);
+        var key = ConfirmedUploadKey(uploadId.Trim());
+        var confirmed = await _cache.GetAsync<ConfirmedUploadRecord>(key, ct)
+            ?? throw AppException.BadRequest("Ảnh tải lên không tồn tại, chưa được xác nhận hoặc đã hết hạn.");
+
+        if (!string.Equals(confirmed.Bucket, expectedBucket, StringComparison.OrdinalIgnoreCase))
+        {
+            throw AppException.BadRequest("Ảnh tải lên không thuộc đúng phân loại lưu trữ cho phép.");
+        }
+
+        await _cache.RemoveAsync(key, ct);
+        return confirmed.PublicUrl;
+    }
+
+    private static string ConfirmedUploadKey(string uploadId) => $"storage:confirmed:{uploadId}";
 
     public async Task DeleteObjectIfExistsAsync(string bucket, string objectKey, CancellationToken ct = default)
     {

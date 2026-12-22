@@ -58,6 +58,16 @@ public sealed class UsersController : ControllerBase
             "Mã xác thực OTP mới đã được gửi lại vào email của bạn!", result));
     }
 
+    [HttpPut("profile/avatar")]
+    public async Task<ActionResult<ApiResponse<UserProfileResponse>>> UpdateAvatar(
+        [FromBody] UpdateAvatarRequest request, CancellationToken ct)
+    {
+        var userId = AuthenticationController.GetRequiredUserId(User);
+        var result = await _usersService.UpdateAvatarAsync(userId, request, ct);
+        return Ok(ApiResponse<UserProfileResponse>.Ok(
+            request.Remove ? "Đã xóa ảnh đại diện!" : "Cập nhật ảnh đại diện thành công!", result));
+    }
+
     [HttpGet("addresses")]
     public async Task<ActionResult<ApiResponse<List<UserAddressDto>>>> GetUserAddresses(CancellationToken ct)
     {

@@ -18,7 +18,8 @@ public sealed record AuthUserDto(
     string Email,
     string Phone,
     string Role,
-    string Status);
+    string Status,
+    string? AvatarUrl = null);
 
 public sealed class LoginInitiateResponse
 {
@@ -147,7 +148,12 @@ public sealed record UserProfileResponse(
     string CreatedAt,
     string UpdatedAt,
     List<UserAddressDto> Addresses,
-    UserAddressDto? DefaultAddress);
+    UserAddressDto? DefaultAddress,
+    string? AvatarUrl = null);
+
+public sealed record UpdateAvatarRequest(
+    string? UploadId = null,
+    bool Remove = false);
 
 public sealed record ProfileUpdateRequest(
     [Required, MaxLength(150)] string FullName,

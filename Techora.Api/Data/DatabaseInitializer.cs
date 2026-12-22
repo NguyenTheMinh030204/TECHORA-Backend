@@ -47,6 +47,7 @@ public static class DatabaseInitializer
 
         if (db.Database.IsRelational())
         {
+            await EnsureUserAvatarColumnAsync(db, logger, ct);
             await EnsureLiveChatTablesAsync(db, ct);
             await EnsureUserSearchHistoryTableAsync(db, ct);
             await EnsureOrderIdempotencyIndexAsync(db, logger, ct);
@@ -94,6 +95,20 @@ public static class DatabaseInitializer
 
             await db.SaveChangesAsync(ct);
             logger.LogInformation("Seeded initial TECHORA bootstrap accounts (admin/staff/customer @techora.vn).");
+        }
+    }
+
+    private static async Task EnsureUserAvatarColumnAsync(TechoraDbContext db, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE users ADD COLUMN avatar_url VARCHAR(1000) NULL AFTER phone;",
+                ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Skipping ALTER TABLE users ADD COLUMN avatar_url (likely already exists).");
         }
     }
 

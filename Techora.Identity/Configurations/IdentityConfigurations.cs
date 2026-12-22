@@ -15,6 +15,7 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<UserEntity>
         e.Property(x => x.FullName).HasColumnName("full_name").HasMaxLength(150).IsRequired();
         e.Property(x => x.Email).HasColumnName("email").HasMaxLength(255).IsRequired();
         e.Property(x => x.Phone).HasColumnName("phone").HasMaxLength(30);
+        e.Property(x => x.AvatarUrl).HasColumnName("avatar_url").HasMaxLength(1000);
         e.Property(x => x.PasswordHash).HasColumnName("password_hash").HasMaxLength(255).IsRequired();
         e.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32).IsRequired();
         e.Property(x => x.LockReason).HasColumnName("lock_reason").HasMaxLength(500);

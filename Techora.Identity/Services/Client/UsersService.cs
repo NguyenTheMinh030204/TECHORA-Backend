@@ -5,6 +5,7 @@ using Techora.Shared.Notifications;
 using Techora.Identity.Data;
 using Techora.Identity.Entities;
 using Techora.Identity.DTOs;
+using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 using Techora.Shared.Options;
 
@@ -16,6 +17,7 @@ public interface IUsersService
     Task<ProfileUpdateOtpResponse> RequestProfileUpdateAsync(long userId, ProfileUpdateRequest request, CancellationToken ct = default);
     Task<UserProfileResponse> ConfirmProfileUpdateAsync(long userId, ProfileUpdateConfirmRequest request, CancellationToken ct = default);
     Task<ProfileUpdateOtpResponse> ResendProfileUpdateOtpAsync(long userId, ProfileResendOtpRequest request, CancellationToken ct = default);
+    Task<UserProfileResponse> UpdateAvatarAsync(long userId, UpdateAvatarRequest request, CancellationToken ct = default);
 
     Task<List<UserAddressDto>> GetAddressesAsync(long userId, CancellationToken ct = default);
     Task<UserAddressDto> CreateAddressAsync(long userId, UserAddressRequest request, CancellationToken ct = default);
@@ -37,6 +39,7 @@ public sealed class UsersService : IUsersService
     private readonly ICacheStore _cache;
     private readonly IOtpSender _otpSender;
     private readonly AuthOptions _authOptions;
+    private readonly IMediaUrlResolver? _mediaUrlResolver;
 
     private sealed record ProfileUpdateOtpSession(
         long UserId,
@@ -49,12 +52,18 @@ public sealed class UsersService : IUsersService
         DateTimeOffset CooldownUntil,
         DateTimeOffset ExpiresAt);
 
-    public UsersService(IIdentityDbContext db, ICacheStore cache, IOtpSender otpSender, IOptions<AuthOptions> authOptions)
+    public UsersService(
+        IIdentityDbContext db,
+        ICacheStore cache,
+        IOtpSender otpSender,
+        IOptions<AuthOptions> authOptions,
+        IMediaUrlResolver? mediaUrlResolver = null)
     {
         _db = db;
         _cache = cache;
         _otpSender = otpSender;
         _authOptions = authOptions.Value;
+        _mediaUrlResolver = mediaUrlResolver;
     }
 
     public async Task<UserProfileResponse> GetProfileAsync(long userId, CancellationToken ct = default)
@@ -222,6 +231,33 @@ public sealed class UsersService : IUsersService
             UserMapping.MaskEmail(session.TargetEmail),
             _authOptions.OtpTtlSeconds,
             _authOptions.OtpCooldownSeconds);
+    }
+
+    public async Task<UserProfileResponse> UpdateAvatarAsync(long userId, UpdateAvatarRequest request, CancellationToken ct = default)
+    {
+        var user = await _db.Users
+            .Include(u => u.Addresses)
+            .FirstOrDefaultAsync(u => u.UserId == userId, ct)
+            ?? throw AppException.NotFound("Không tìm thấy tài khoản.");
+
+        if (request.Remove)
+        {
+            user.AvatarUrl = null;
+        }
+        else
+        {
+            if (_mediaUrlResolver is null)
+            {
+                throw AppException.BadRequest("Dịch vụ lưu trữ ảnh đại diện chưa được cấu hình.");
+            }
+            user.AvatarUrl = await _mediaUrlResolver.ResolveConfirmedUploadUrlAsync(
+                request.UploadId ?? string.Empty, "AVATARS", ct);
+        }
+
+        user.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        return UserMapping.ToProfileResponse(user, user.Addresses);
     }
 
     public async Task<List<UserAddressDto>> GetAddressesAsync(long userId, CancellationToken ct = default)

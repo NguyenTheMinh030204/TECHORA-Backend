@@ -20,6 +20,7 @@ public sealed class UserEntity
     public string FullName { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string? Phone { get; set; }
+    public string? AvatarUrl { get; set; }
     public string PasswordHash { get; set; } = string.Empty;
     public UserStatus Status { get; set; } = UserStatus.ACTIVE;
     public string? LockReason { get; set; }

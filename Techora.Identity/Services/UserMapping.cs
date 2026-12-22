@@ -17,7 +17,8 @@ internal static partial class UserMapping
         user.Email,
         user.Phone ?? string.Empty,
         user.Role.ToString(),
-        user.Status.ToString());
+        user.Status.ToString(),
+        user.AvatarUrl);
 
     public static UserAddressDto ToAddressDto(UserAddressEntity addr) => new(
         addr.AddressId,
@@ -53,7 +54,8 @@ internal static partial class UserMapping
             user.CreatedAt.ToString("O"),
             user.UpdatedAt.ToString("O"),
             list,
-            list.FirstOrDefault(a => a.IsDefault) ?? list.FirstOrDefault());
+            list.FirstOrDefault(a => a.IsDefault) ?? list.FirstOrDefault(),
+            user.AvatarUrl);
     }
 
     public static string GenerateSixDigitOtp() =>
