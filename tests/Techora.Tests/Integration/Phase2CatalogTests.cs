@@ -85,7 +85,7 @@ public sealed class Phase2CatalogTests
 
         // 4. Khách gửi đánh giá; Admin phản hồi rồi ẩn đánh giá đó
         var revResp = await customerClient.PostAsJsonAsync("/nextgen/api/v1/reviews",
-            new CreateReviewRequest(product.ProductId, 1001, 5, "Máy rất đẹp, giao nhanh 2H!", null, null));
+            new CreateReviewRequest(product.ProductId, null, 5, "Máy rất đẹp, giao nhanh 2H!", null, null));
         Assert.Equal(HttpStatusCode.Created, revResp.StatusCode);
         var review = (await revResp.Content.ReadFromJsonAsync<ApiResponse<ReviewItemDto>>(JsonOpts))!.Data!;
 

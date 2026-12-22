@@ -11,7 +11,7 @@ namespace Techora.Catalog.Services;
 public interface ICategoryService
 {
     Task<List<CategoryItemDto>> GetTreeAsync(bool includeHidden, CancellationToken ct = default);
-    Task<CategoryItemDto> GetByIdAsync(long id, CancellationToken ct = default);
+    Task<CategoryItemDto> GetByIdAsync(long id, bool includeHidden = true, CancellationToken ct = default);
     Task<JsonElement?> GetVariantSchemaAsync(long id, CancellationToken ct = default);
     Task<CategoryItemDto> CreateAsync(CategoryPayloadRequest request, CancellationToken ct = default);
     Task<CategoryItemDto> UpdateAsync(long id, CategoryPayloadRequest request, CancellationToken ct = default);
@@ -69,9 +69,15 @@ public sealed partial class CategoryService : ICategoryService
         return BuildChildren(null, null);
     }
 
-    public async Task<CategoryItemDto> GetByIdAsync(long id, CancellationToken ct = default)
+    public async Task<CategoryItemDto> GetByIdAsync(long id, bool includeHidden = true, CancellationToken ct = default)
     {
-        var cat = await _db.Categories.AsNoTracking().Include(c => c.Parent).FirstOrDefaultAsync(c => c.CategoryId == id, ct)
+        var query = _db.Categories.AsNoTracking().Include(c => c.Parent).AsQueryable();
+        if (!includeHidden)
+        {
+            query = query.Where(c => c.IsVisible);
+        }
+
+        var cat = await query.FirstOrDefaultAsync(c => c.CategoryId == id, ct)
             ?? throw AppException.NotFound("Không tìm thấy danh mục.");
 
         var count = await _db.Products.AsNoTracking().CountAsync(p => p.CategoryId == id, ct);
@@ -94,15 +100,25 @@ public sealed partial class CategoryService : ICategoryService
 
     public async Task<JsonElement?> GetVariantSchemaAsync(long id, CancellationToken ct = default)
     {
-        var current = await _db.Categories.AsNoTracking().FirstOrDefaultAsync(c => c.CategoryId == id, ct)
-            ?? throw AppException.NotFound("Không tìm thấy danh mục.");
+        var nodes = await _db.Categories
+            .AsNoTracking()
+            .Select(c => new { c.CategoryId, c.ParentId, c.VariantSchemaJson })
+            .ToDictionaryAsync(c => c.CategoryId, ct);
 
-        while (current is not null)
+        if (!nodes.TryGetValue(id, out var current))
+        {
+            throw AppException.NotFound("Không tìm thấy danh mục.");
+        }
+
+        var visited = new HashSet<long>();
+        while (current is not null && visited.Add(current.CategoryId))
         {
             var schema = ParseJson(current.VariantSchemaJson);
             if (schema.HasValue) return schema;
-            if (!current.ParentId.HasValue) break;
-            current = await _db.Categories.AsNoTracking().FirstOrDefaultAsync(c => c.CategoryId == current.ParentId.Value, ct);
+            if (!current.ParentId.HasValue || !nodes.TryGetValue(current.ParentId.Value, out current))
+            {
+                break;
+            }
         }
         return null;
     }
@@ -132,7 +148,7 @@ public sealed partial class CategoryService : ICategoryService
 
         _db.Categories.Add(entity);
         await _db.SaveChangesAsync(ct);
-        return await GetByIdAsync(entity.CategoryId, ct);
+        return await GetByIdAsync(entity.CategoryId, includeHidden: true, ct);
     }
 
     public async Task<CategoryItemDto> UpdateAsync(long id, CategoryPayloadRequest request, CancellationToken ct = default)
@@ -143,6 +159,30 @@ public sealed partial class CategoryService : ICategoryService
         if (request.ParentId == id)
         {
             throw AppException.BadRequest("Danh mục không thể là danh mục cha của chính nó.");
+        }
+
+        if (request.ParentId.HasValue)
+        {
+            var parentMap = await _db.Categories
+                .AsNoTracking()
+                .ToDictionaryAsync(c => c.CategoryId, c => c.ParentId, ct);
+
+            if (!parentMap.ContainsKey(request.ParentId.Value))
+            {
+                throw AppException.BadRequest("Danh mục cha không tồn tại.");
+            }
+
+            // Duyệt ngược lên cây cha để chặn vòng lặp đa cấp (A -> B -> A).
+            var cursor = (long?)request.ParentId.Value;
+            var seen = new HashSet<long>();
+            while (cursor.HasValue && seen.Add(cursor.Value))
+            {
+                if (cursor.Value == id)
+                {
+                    throw AppException.BadRequest("Không thể chọn danh mục con cháu làm danh mục cha.");
+                }
+                cursor = parentMap.GetValueOrDefault(cursor.Value);
+            }
         }
 
         var slug = Slugify(string.IsNullOrWhiteSpace(request.Slug) ? request.Name : request.Slug);
@@ -160,7 +200,7 @@ public sealed partial class CategoryService : ICategoryService
         entity.UpdatedAt = DateTime.UtcNow;
 
         await _db.SaveChangesAsync(ct);
-        return await GetByIdAsync(entity.CategoryId, ct);
+        return await GetByIdAsync(entity.CategoryId, includeHidden: true, ct);
     }
 
     public async Task DeleteAsync(long id, CancellationToken ct = default)

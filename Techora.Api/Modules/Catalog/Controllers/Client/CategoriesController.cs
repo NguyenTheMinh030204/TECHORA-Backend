@@ -19,14 +19,13 @@ public sealed class CategoriesController : ControllerBase
 
     [HttpGet]
     [AllowAnonymous]
-    public async Task<ActionResult<ApiResponse<List<CategoryItemDto>>>> GetCategories(
-        [FromQuery] bool includeHidden = false, CancellationToken ct = default) =>
-        Ok(ApiResponse<List<CategoryItemDto>>.Ok(await _service.GetTreeAsync(includeHidden, ct)));
+    public async Task<ActionResult<ApiResponse<List<CategoryItemDto>>>> GetCategories(CancellationToken ct = default) =>
+        Ok(ApiResponse<List<CategoryItemDto>>.Ok(await _service.GetTreeAsync(includeHidden: false, ct)));
 
     [HttpGet("{id:long}")]
     [AllowAnonymous]
     public async Task<ActionResult<ApiResponse<CategoryItemDto>>> GetById(long id, CancellationToken ct) =>
-        Ok(ApiResponse<CategoryItemDto>.Ok(await _service.GetByIdAsync(id, ct)));
+        Ok(ApiResponse<CategoryItemDto>.Ok(await _service.GetByIdAsync(id, includeHidden: false, ct)));
 
     [HttpGet("{id:long}/variant-schema")]
     [AllowAnonymous]

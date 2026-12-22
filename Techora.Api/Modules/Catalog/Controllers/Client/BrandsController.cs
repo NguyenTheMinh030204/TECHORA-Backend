@@ -20,11 +20,11 @@ public sealed class BrandsController : ControllerBase
     [HttpGet]
     [AllowAnonymous]
     public async Task<ActionResult<ApiResponse<List<BrandItemDto>>>> GetBrands(
-        [FromQuery] bool includeHidden = false, [FromQuery] long? categoryId = null, CancellationToken ct = default) =>
-        Ok(ApiResponse<List<BrandItemDto>>.Ok(await _service.GetBrandsAsync(includeHidden, categoryId, ct)));
+        [FromQuery] long? categoryId = null, CancellationToken ct = default) =>
+        Ok(ApiResponse<List<BrandItemDto>>.Ok(await _service.GetBrandsAsync(includeHidden: false, categoryId, ct)));
 
     [HttpGet("{id:long}")]
     [AllowAnonymous]
     public async Task<ActionResult<ApiResponse<BrandItemDto>>> GetById(long id, CancellationToken ct) =>
-        Ok(ApiResponse<BrandItemDto>.Ok(await _service.GetByIdAsync(id, ct)));
+        Ok(ApiResponse<BrandItemDto>.Ok(await _service.GetByIdAsync(id, includeHidden: false, ct)));
 }

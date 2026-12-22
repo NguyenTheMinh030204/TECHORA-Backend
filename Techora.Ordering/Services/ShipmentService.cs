@@ -38,6 +38,7 @@ public sealed class ShipmentService : IShipmentService
         var code = trackingCode.Trim();
         var shipment = await _db.Shipments
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(s => s.Order)
                 .ThenInclude(o => o.Items)
             .Include(s => s.Order)
@@ -45,8 +46,9 @@ public sealed class ShipmentService : IShipmentService
             .FirstOrDefaultAsync(s => s.TrackingNumber == code, ct)
             ?? throw AppException.NotFound($"Không tìm thấy vận đơn '{code}'!", "ERR_SHIPMENT_NOT_FOUND");
 
-        if (!string.IsNullOrWhiteSpace(phone)
-            && !string.Equals(shipment.RecipientPhone?.Trim(), phone.Trim(), StringComparison.Ordinal))
+        var hasPhoneParam = !string.IsNullOrWhiteSpace(phone);
+        if (hasPhoneParam
+            && !string.Equals(shipment.RecipientPhone?.Trim(), phone!.Trim(), StringComparison.Ordinal))
         {
             throw AppException.Forbidden("Số điện thoại không khớp với thông tin vận đơn.");
         }
@@ -59,6 +61,12 @@ public sealed class ShipmentService : IShipmentService
                 OrderStateMachine.FormatIsoUtc(h.CreatedAt)))
             .ToList();
 
+        // Ẩn tên người nhận và danh sách sản phẩm khi tra cứu ẩn danh không kèm SĐT xác thực.
+        var recipientDisplay = hasPhoneParam ? shipment.RecipientName : MaskRecipientName(shipment.RecipientName);
+        var items = hasPhoneParam
+            ? shipment.Order.Items.Select(i => new ShipmentTrackItemDto(i.ProductNameSnapshot, i.SkuSnapshot, i.Quantity)).ToList()
+            : [];
+
         return new ShipmentTrackResponseDto(
             shipment.ShipmentId,
             shipment.TrackingNumber,
@@ -66,12 +74,19 @@ public sealed class ShipmentService : IShipmentService
             shipment.ShippingStatus,
             shipment.Order.OrderCode,
             shipment.Order.Status,
-            shipment.RecipientName,
+            recipientDisplay,
             OrderStateMachine.FormatIsoUtc(shipment.EstimatedDelivery),
             OrderStateMachine.FormatIsoUtc(shipment.ShippedAt),
             OrderStateMachine.FormatIsoUtc(shipment.DeliveredAt),
-            shipment.Order.Items.Select(i => new ShipmentTrackItemDto(i.ProductNameSnapshot, i.SkuSnapshot, i.Quantity)).ToList(),
+            items,
             timeline);
+    }
+
+    private static string MaskRecipientName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "***";
+        var trimmed = name.Trim();
+        return trimmed.Length <= 2 ? "***" : string.Concat(trimmed.AsSpan(0, 1), "***", trimmed.AsSpan(trimmed.Length - 1));
     }
 
     public async Task<PageResponse<AdminShipmentItemResponseDto>> GetAdminShipmentsAsync(

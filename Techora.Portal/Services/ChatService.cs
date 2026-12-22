@@ -30,6 +30,7 @@ public interface IChatService
 public sealed class ChatService : IChatService
 {
     private static readonly HashSet<string> AllowedMessageTypes = ["TEXT", "IMAGE", "PRODUCT_CARD", "ORDER_CARD"];
+    private static readonly SemaphoreSlim CreateConvLock = new(1, 1);
 
     private readonly IPortalDbContext _db;
     private readonly IHubContext<ChatHub> _hub;
@@ -62,33 +63,52 @@ public sealed class ChatService : IChatService
         }
 
         var now = DateTime.UtcNow;
-        var conv = new ChatConversationEntity
+        await CreateConvLock.WaitAsync(ct);
+        try
         {
-            CustomerId = customerId,
-            Status = "OPEN",
-            LastMessagePreview = "Xin chào! TECHORA sẵn sàng hỗ trợ bạn.",
-            LastMessageAt = now,
-            CreatedAt = now,
-            UpdatedAt = now
-        };
-        _db.ChatConversations.Add(conv);
-        await _db.SaveChangesAsync(ct);
+            var existingRetry = await _db.ChatConversations
+                .Include(c => c.Customer)
+                .Include(c => c.AssignedStaff)
+                .OrderByDescending(c => c.LastMessageAt)
+                .FirstOrDefaultAsync(c => c.CustomerId == customerId, ct);
 
-        var welcomeMsg = new ChatMessageEntity
+            if (existingRetry is not null)
+            {
+                return MapConversation(existingRetry);
+            }
+
+            var conv = new ChatConversationEntity
+            {
+                CustomerId = customerId,
+                Status = "OPEN",
+                LastMessagePreview = "Xin chào! TECHORA sẵn sàng hỗ trợ bạn.",
+                LastMessageAt = now,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+            _db.ChatConversations.Add(conv);
+            await _db.SaveChangesAsync(ct);
+
+            var welcomeMsg = new ChatMessageEntity
+            {
+                ConversationId = conv.ConversationId,
+                SenderId = null,
+                SenderRole = "SYSTEM",
+                MessageType = "TEXT",
+                Content = $"Xin chào {customer.FullName}! Bạn cần tư vấn sản phẩm, kiểm tra đơn hàng hay hỗ trợ bảo hành? Hãy nhắn tin để nhân viên TECHORA hỗ trợ ngay nhé.",
+                IsRead = true,
+                CreatedAt = now
+            };
+            _db.ChatMessages.Add(welcomeMsg);
+            await _db.SaveChangesAsync(ct);
+
+            conv.Customer = customer;
+            return MapConversation(conv);
+        }
+        finally
         {
-            ConversationId = conv.ConversationId,
-            SenderId = null,
-            SenderRole = "SYSTEM",
-            MessageType = "TEXT",
-            Content = $"Xin chào {customer.FullName}! Bạn cần tư vấn sản phẩm, kiểm tra đơn hàng hay hỗ trợ bảo hành? Hãy nhắn tin để nhân viên TECHORA hỗ trợ ngay nhé.",
-            IsRead = true,
-            CreatedAt = now
-        };
-        _db.ChatMessages.Add(welcomeMsg);
-        await _db.SaveChangesAsync(ct);
-
-        conv.Customer = customer;
-        return MapConversation(conv);
+            CreateConvLock.Release();
+        }
     }
 
     public async Task<ChatMessagesPageDto> GetMessagesAsync(
@@ -235,18 +255,36 @@ public sealed class ChatService : IChatService
         if (isStaffViewer)
         {
             conv.StaffUnreadCount = 0;
-            var unreadCustomerMsgs = await _db.ChatMessages
-                .Where(m => m.ConversationId == conversationId && !m.IsRead && m.SenderRole == SecurityConstants.RoleCustomer)
-                .ToListAsync(ct);
-            foreach (var m in unreadCustomerMsgs) m.IsRead = true;
+            if (_db.Database.IsRelational())
+            {
+                await _db.ChatMessages
+                    .Where(m => m.ConversationId == conversationId && !m.IsRead && m.SenderRole == SecurityConstants.RoleCustomer)
+                    .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsRead, true), ct);
+            }
+            else
+            {
+                var unreadCustomerMsgs = await _db.ChatMessages
+                    .Where(m => m.ConversationId == conversationId && !m.IsRead && m.SenderRole == SecurityConstants.RoleCustomer)
+                    .ToListAsync(ct);
+                foreach (var m in unreadCustomerMsgs) m.IsRead = true;
+            }
         }
         else
         {
             conv.CustomerUnreadCount = 0;
-            var unreadStaffMsgs = await _db.ChatMessages
-                .Where(m => m.ConversationId == conversationId && !m.IsRead && m.SenderRole != SecurityConstants.RoleCustomer)
-                .ToListAsync(ct);
-            foreach (var m in unreadStaffMsgs) m.IsRead = true;
+            if (_db.Database.IsRelational())
+            {
+                await _db.ChatMessages
+                    .Where(m => m.ConversationId == conversationId && !m.IsRead && m.SenderRole != SecurityConstants.RoleCustomer)
+                    .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsRead, true), ct);
+            }
+            else
+            {
+                var unreadStaffMsgs = await _db.ChatMessages
+                    .Where(m => m.ConversationId == conversationId && !m.IsRead && m.SenderRole != SecurityConstants.RoleCustomer)
+                    .ToListAsync(ct);
+                foreach (var m in unreadStaffMsgs) m.IsRead = true;
+            }
         }
 
         conv.UpdatedAt = now;

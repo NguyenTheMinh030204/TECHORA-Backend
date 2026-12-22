@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Techora.Catalog.Data;
 using Techora.Catalog.Entities;
 using Techora.Catalog.DTOs;
+using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 
 namespace Techora.Catalog.Services;
@@ -20,8 +21,13 @@ public interface IReviewService
 public sealed class ReviewService : IReviewService
 {
     private readonly ICatalogDbContext _db;
+    private readonly IOrderPurchaseVerifier _purchaseVerifier;
 
-    public ReviewService(ICatalogDbContext db) => _db = db;
+    public ReviewService(ICatalogDbContext db, IOrderPurchaseVerifier purchaseVerifier)
+    {
+        _db = db;
+        _purchaseVerifier = purchaseVerifier;
+    }
 
     public async Task<ProductReviewsResponseDto> GetProductReviewsAsync(long productId, int page, int size, CancellationToken ct = default)
     {
@@ -57,10 +63,20 @@ public sealed class ReviewService : IReviewService
         if (!await _db.Products.AnyAsync(p => p.ProductId == request.ProductId, ct))
             throw AppException.NotFound("Không tìm thấy sản phẩm.");
 
-        if (request.OrderItemId.HasValue &&
-            await _db.Reviews.AnyAsync(r => r.UserId == userId && r.OrderItemId == request.OrderItemId.Value, ct))
+        var isVerifiedPurchase = false;
+        if (request.OrderItemId.HasValue)
         {
-            throw AppException.Conflict("Bạn đã đánh giá sản phẩm thuộc đơn hàng này rồi.");
+            if (await _db.Reviews.AnyAsync(r => r.UserId == userId && r.OrderItemId == request.OrderItemId.Value, ct))
+            {
+                throw AppException.Conflict("Bạn đã đánh giá sản phẩm thuộc đơn hàng này rồi.");
+            }
+
+            isVerifiedPurchase = await _purchaseVerifier.VerifyDeliveredPurchaseAsync(
+                userId, request.OrderItemId.Value, request.ProductId, ct);
+            if (!isVerifiedPurchase)
+            {
+                throw AppException.Forbidden("Bạn chỉ có thể đánh giá sản phẩm từ đơn hàng đã giao thành công của mình.");
+            }
         }
 
         var entity = new ReviewEntity
@@ -71,7 +87,7 @@ public sealed class ReviewService : IReviewService
             Rating = request.Rating,
             Comment = request.Comment.Trim(),
             Status = "VISIBLE",
-            IsVerifiedPurchase = true
+            IsVerifiedPurchase = isVerifiedPurchase
         };
 
         if (request.ImageUrls is { Count: > 0 })

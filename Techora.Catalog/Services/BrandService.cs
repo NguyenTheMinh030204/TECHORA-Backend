@@ -9,7 +9,7 @@ namespace Techora.Catalog.Services;
 public interface IBrandService
 {
     Task<List<BrandItemDto>> GetBrandsAsync(bool includeHidden, long? categoryId, CancellationToken ct = default);
-    Task<BrandItemDto> GetByIdAsync(long id, CancellationToken ct = default);
+    Task<BrandItemDto> GetByIdAsync(long id, bool includeHidden = true, CancellationToken ct = default);
     Task<BrandItemDto> CreateAsync(BrandPayloadRequest request, CancellationToken ct = default);
     Task<BrandItemDto> UpdateAsync(long id, BrandPayloadRequest request, CancellationToken ct = default);
     Task DeleteAsync(long id, CancellationToken ct = default);
@@ -56,9 +56,15 @@ public sealed class BrandService : IBrandService
             b.CategoryBrands.Select(cb => cb.CategoryId).OrderBy(x => x).ToList())).ToList();
     }
 
-    public async Task<BrandItemDto> GetByIdAsync(long id, CancellationToken ct = default)
+    public async Task<BrandItemDto> GetByIdAsync(long id, bool includeHidden = true, CancellationToken ct = default)
     {
-        var b = await _db.Brands.AsNoTracking().Include(x => x.CategoryBrands).FirstOrDefaultAsync(x => x.BrandId == id, ct)
+        var query = _db.Brands.AsNoTracking().Include(x => x.CategoryBrands).AsQueryable();
+        if (!includeHidden)
+        {
+            query = query.Where(x => x.IsVisible);
+        }
+
+        var b = await query.FirstOrDefaultAsync(x => x.BrandId == id, ct)
             ?? throw AppException.NotFound("Không tìm thấy thương hiệu.");
 
         var count = await _db.Products.AsNoTracking().CountAsync(p => p.BrandId == id, ct);
@@ -95,14 +101,21 @@ public sealed class BrandService : IBrandService
 
         if (request.CategoryIds is { Count: > 0 })
         {
-            foreach (var catId in request.CategoryIds.Distinct())
+            var distinctCatIds = request.CategoryIds.Distinct().ToList();
+            var existingCount = await _db.Categories.AsNoTracking().CountAsync(c => distinctCatIds.Contains(c.CategoryId), ct);
+            if (existingCount != distinctCatIds.Count)
+            {
+                throw AppException.BadRequest("Một hoặc nhiều danh mục liên kết không tồn tại.");
+            }
+
+            foreach (var catId in distinctCatIds)
             {
                 _db.CategoryBrands.Add(new CategoryBrandEntity { CategoryId = catId, BrandId = entity.BrandId });
             }
             await _db.SaveChangesAsync(ct);
         }
 
-        return await GetByIdAsync(entity.BrandId, ct);
+        return await GetByIdAsync(entity.BrandId, includeHidden: true, ct);
     }
 
     public async Task<BrandItemDto> UpdateAsync(long id, BrandPayloadRequest request, CancellationToken ct = default)
@@ -125,15 +138,25 @@ public sealed class BrandService : IBrandService
 
         if (request.CategoryIds is not null)
         {
+            var distinctCatIds = request.CategoryIds.Distinct().ToList();
+            if (distinctCatIds.Count > 0)
+            {
+                var existingCount = await _db.Categories.AsNoTracking().CountAsync(c => distinctCatIds.Contains(c.CategoryId), ct);
+                if (existingCount != distinctCatIds.Count)
+                {
+                    throw AppException.BadRequest("Một hoặc nhiều danh mục liên kết không tồn tại.");
+                }
+            }
+
             _db.CategoryBrands.RemoveRange(entity.CategoryBrands);
-            foreach (var catId in request.CategoryIds.Distinct())
+            foreach (var catId in distinctCatIds)
             {
                 _db.CategoryBrands.Add(new CategoryBrandEntity { CategoryId = catId, BrandId = entity.BrandId });
             }
         }
 
         await _db.SaveChangesAsync(ct);
-        return await GetByIdAsync(entity.BrandId, ct);
+        return await GetByIdAsync(entity.BrandId, includeHidden: true, ct);
     }
 
     public async Task DeleteAsync(long id, CancellationToken ct = default)
