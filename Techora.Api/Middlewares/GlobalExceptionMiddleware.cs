@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
@@ -28,7 +29,8 @@ public sealed class GlobalExceptionMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Unhandled exception on {Method} {Path}", context.Request.Method, context.Request.Path);
+            var traceId = Activity.Current?.Id ?? context.TraceIdentifier;
+            _logger.LogError(ex, "Unhandled exception on {Method} {Path} (TraceId: {TraceId})", context.Request.Method, context.Request.Path, traceId);
             await WriteErrorAsync(context, StatusCodes.Status500InternalServerError, "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.", "INTERNAL_SERVER_ERROR", null);
         }
     }

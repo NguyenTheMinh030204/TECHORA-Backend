@@ -163,9 +163,9 @@ public sealed record CreateProductVariantRequest(
     int? RomGb,
     string? ConnectionType,
     JsonElement? Attributes,
-    decimal ListPrice,
-    decimal? SalePrice,
-    decimal? CompareAtPrice,
+    [Range(0, double.MaxValue)] decimal ListPrice,
+    [Range(0, double.MaxValue)] decimal? SalePrice,
+    [Range(0, double.MaxValue)] decimal? CompareAtPrice,
     int InitialOnHandQty = 0,
     int? MinThreshold = 5,
     string? ImageUrl = null);
@@ -197,9 +197,9 @@ public sealed record UpdateProductVariantRequest(
     int? RomGb,
     string? ConnectionType,
     JsonElement? Attributes,
-    decimal? ListPrice,
-    decimal? SalePrice,
-    decimal? CompareAtPrice,
+    [Range(0, double.MaxValue)] decimal? ListPrice,
+    [Range(0, double.MaxValue)] decimal? SalePrice,
+    [Range(0, double.MaxValue)] decimal? CompareAtPrice,
     string? ImageUrl,
     bool? IsActive);
 

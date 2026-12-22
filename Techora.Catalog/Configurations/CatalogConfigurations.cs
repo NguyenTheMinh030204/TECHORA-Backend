@@ -73,6 +73,7 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<ProductEntit
         e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
         e.HasOne(x => x.Category).WithMany(c => c.Products).HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.Restrict);
         e.HasOne(x => x.Brand).WithMany(b => b.Products).HasForeignKey(x => x.BrandId).OnDelete(DeleteBehavior.Restrict);
+        e.HasIndex(x => new { x.Status, x.CategoryId, x.BrandId }).HasDatabaseName("idx_products_status_cat_brand");
     }
 }
 
@@ -171,7 +172,9 @@ public sealed class ReviewConfiguration : IEntityTypeConfiguration<ReviewEntity>
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
         e.HasOne(x => x.Product).WithMany(p => p.Reviews).HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
-        e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        e.HasIndex(x => new { x.ProductId, x.Status, x.CreatedAt }).HasDatabaseName("idx_reviews_prod_status_created");
+        e.HasIndex(x => new { x.UserId, x.OrderItemId }).HasDatabaseName("idx_reviews_user_order_item");
     }
 }
 

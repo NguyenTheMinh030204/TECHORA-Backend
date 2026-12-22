@@ -60,8 +60,8 @@ public sealed record RegisterInitiateRequest(
     [Required, MaxLength(150)] string FullName,
     [Required, MaxLength(30)] string Phone,
     [Required, EmailAddress, MaxLength(255)] string Email,
-    [Required, MinLength(8)] string Password,
-    [Required] string ConfirmPassword);
+    [Required, MinLength(8), MaxLength(200)] string Password,
+    [Required, MaxLength(200)] string ConfirmPassword);
 
 public sealed record RegisterInitiateResponse(
     string Channel,
@@ -88,8 +88,8 @@ public sealed record ForgotPasswordResponse(
 public sealed record ResetPasswordRequest(
     [Required] string ResetToken,
     [Required, StringLength(6, MinimumLength = 6)] string OtpCode,
-    [Required, MinLength(8)] string NewPassword,
-    [Required] string ConfirmNewPassword);
+    [Required, MinLength(8), MaxLength(200)] string NewPassword,
+    [Required, MaxLength(200)] string ConfirmNewPassword);
 
 public sealed record ForgotResendOtpRequest([Required] string ResetToken);
 
@@ -106,9 +106,9 @@ public sealed class RefreshTokenResponse
 }
 
 public sealed record ChangePasswordRequest(
-    [Required] string CurrentPassword,
-    [Required, MinLength(8)] string NewPassword,
-    [Required] string ConfirmNewPassword);
+    [Required, MaxLength(200)] string CurrentPassword,
+    [Required, MinLength(8), MaxLength(200)] string NewPassword,
+    [Required, MaxLength(200)] string ConfirmNewPassword);
 
 public sealed record UserAddressDto(
     long AddressId,
@@ -169,16 +169,16 @@ public sealed record ProfileResendOtpRequest([Required] string OtpSessionToken);
 public sealed record UserAddressRequest(
     [Required, MaxLength(150)] string RecipientName,
     [Required, MaxLength(30)] string Phone,
-    string? ProvinceCode,
-    string? ProvinceName,
-    string? WardCode,
-    string? WardName,
-    string? StreetDetail,
-    string? AddressLine,
+    [MaxLength(32)] string? ProvinceCode,
+    [MaxLength(120)] string? ProvinceName,
+    [MaxLength(32)] string? WardCode,
+    [MaxLength(120)] string? WardName,
+    [MaxLength(255)] string? StreetDetail,
+    [MaxLength(500)] string? AddressLine,
     bool? IsDefault,
-    string? Province,
-    string? District,
-    string? Ward);
+    [MaxLength(120)] string? Province,
+    [MaxLength(120)] string? District,
+    [MaxLength(120)] string? Ward);
 
 public sealed record SetDefaultAddressResponse(long AddressId, bool IsDefault);
 public sealed record DeleteAddressResponse(long DeletedAddressId);

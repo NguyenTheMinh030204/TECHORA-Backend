@@ -68,6 +68,7 @@ public sealed class AuditLogConfiguration : IEntityTypeConfiguration<AuditLogEnt
         e.Property(x => x.OldValue).HasColumnName("old_value");
         e.Property(x => x.NewValue).HasColumnName("new_value");
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.HasIndex(x => new { x.EntityName, x.EntityId, x.CreatedAt }).HasDatabaseName("idx_audit_logs_entity_created");
     }
 }
 

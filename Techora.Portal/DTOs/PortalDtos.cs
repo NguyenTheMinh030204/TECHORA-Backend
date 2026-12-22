@@ -15,9 +15,9 @@ public sealed record BannerItemDto(
 
 // DTO FAQ
 public sealed record FaqRequest(
-    [Required(ErrorMessage = "Danh mục FAQ không được để trống")]
+    [Required(ErrorMessage = "Danh mục FAQ không được để trống"), MaxLength(100)]
     string? Category,
-    [Required(ErrorMessage = "Câu hỏi không được để trống")]
+    [Required(ErrorMessage = "Câu hỏi không được để trống"), MaxLength(500)]
     string? Question,
     [Required(ErrorMessage = "Câu trả lời không được để trống")]
     string? Answer,
@@ -60,7 +60,7 @@ public sealed record NotificationReadResponseDto(
 
 // DTO Phiếu hỗ trợ
 public sealed record SupportTicketCreateRequest(
-    [Required(ErrorMessage = "Tiêu đề phiếu hỗ trợ không được để trống")]
+    [Required(ErrorMessage = "Tiêu đề phiếu hỗ trợ không được để trống"), MaxLength(255)]
     string? Subject,
     [Required(ErrorMessage = "Nội dung chi tiết không được để trống")]
     string? Description,

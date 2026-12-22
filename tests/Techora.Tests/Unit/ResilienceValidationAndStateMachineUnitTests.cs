@@ -31,6 +31,18 @@ public sealed class ResilienceValidationAndStateMachineUnitTests
         Assert.Equal(expected, OrderStateMachine.CanTransitionOrder(from, to));
     }
 
+    [Theory]
+    [InlineData("READY_TO_PICK", "PICKED", true)]
+    [InlineData("PICKED", "IN_TRANSIT", true)]
+    [InlineData("IN_TRANSIT", "DELIVERED", true)]
+    [InlineData("IN_TRANSIT", "FAILED_DELIVERY", true)]
+    [InlineData("DELIVERED", "CANCELLED", false)]
+    [InlineData("CANCELLED", "IN_TRANSIT", false)]
+    public void OrderStateMachine_CanTransitionShipment_EnforcesValidTransitions(string from, string to, bool expected)
+    {
+        Assert.Equal(expected, OrderStateMachine.CanTransitionShipment(from, to));
+    }
+
     [Fact]
     public void OrderStateMachine_TransitionOrder_RecordsHistoryAndEnqueuesNotification()
     {

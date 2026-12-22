@@ -18,6 +18,7 @@ public sealed class FaqConfiguration : IEntityTypeConfiguration<FaqEntity>
         e.Property(x => x.IsVisible).HasColumnName("is_visible").HasDefaultValue(true);
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+        e.HasIndex(x => new { x.IsVisible, x.Category, x.SortOrder }).HasDatabaseName("idx_faqs_visible_cat_sort");
     }
 }
 
@@ -36,6 +37,7 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         e.HasOne(x => x.Order).WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.SetNull);
+        e.HasIndex(x => new { x.UserId, x.IsRead, x.CreatedAt }).HasDatabaseName("idx_notifications_user_read_created");
     }
 }
 
@@ -56,8 +58,9 @@ public sealed class SupportTicketConfiguration : IEntityTypeConfiguration<Suppor
         e.Property(x => x.ResolvedAt).HasColumnName("resolved_at");
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
-        e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         e.HasOne(x => x.HandledBy).WithMany().HasForeignKey(x => x.HandledByUserId).OnDelete(DeleteBehavior.SetNull);
+        e.HasIndex(x => new { x.UserId, x.CreatedAt }).HasDatabaseName("idx_tickets_user_created");
     }
 }
 
@@ -77,9 +80,9 @@ public sealed class ChatConversationConfiguration : IEntityTypeConfiguration<Cha
         e.Property(x => x.StaffUnreadCount).HasColumnName("staff_unread_count").HasDefaultValue(0);
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
-        e.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Cascade);
+        e.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
         e.HasOne(x => x.AssignedStaff).WithMany().HasForeignKey(x => x.AssignedStaffId).OnDelete(DeleteBehavior.SetNull);
-        e.HasIndex(x => x.CustomerId).HasDatabaseName("idx_chat_conv_customer");
+        e.HasIndex(x => x.CustomerId).IsUnique().HasDatabaseName("uk_chat_conv_customer");
         e.HasIndex(x => new { x.Status, x.LastMessageAt }).HasDatabaseName("idx_chat_conv_status_last");
     }
 }

@@ -72,6 +72,9 @@ public sealed class InventoryTransactionConfiguration : IEntityTypeConfiguration
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.HasOne(x => x.Variant).WithMany().HasForeignKey(x => x.VariantId).OnDelete(DeleteBehavior.Restrict);
         e.HasOne(x => x.PerformedBy).WithMany().HasForeignKey(x => x.PerformedByUserId).OnDelete(DeleteBehavior.SetNull);
+        e.HasIndex(x => x.VariantId).HasDatabaseName("idx_inv_txn_variant");
+        e.HasIndex(x => x.OrderId).HasDatabaseName("idx_inv_txn_order");
+        e.HasIndex(x => x.CreatedAt).HasDatabaseName("idx_inv_txn_created");
     }
 }
 
