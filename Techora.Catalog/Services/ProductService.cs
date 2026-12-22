@@ -31,15 +31,18 @@ public sealed class ProductService : IProductService
     private readonly ICatalogDbContext _db;
     private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
     private readonly IAdminRealtimeNotifier? _adminRealtime;
+    private readonly IImeiManager? _imeiManager;
 
     public ProductService(
         ICatalogDbContext db,
         IStorefrontRealtimeNotifier? storefrontRealtime = null,
-        IAdminRealtimeNotifier? adminRealtime = null)
+        IAdminRealtimeNotifier? adminRealtime = null,
+        IImeiManager? imeiManager = null)
     {
         _db = db;
         _storefrontRealtime = storefrontRealtime;
         _adminRealtime = adminRealtime;
+        _imeiManager = imeiManager;
     }
 
     public async Task<ProductListResponseDto> GetProductsAsync(
@@ -253,7 +256,8 @@ public sealed class ProductService : IProductService
             Name = request.Name.Trim(),
             Description = request.Description?.Trim(),
             WarrantyPolicy = request.WarrantyPolicy?.Trim(),
-            Status = string.IsNullOrWhiteSpace(request.Status) ? "ACTIVE" : request.Status.Trim().ToUpperInvariant()
+            Status = string.IsNullOrWhiteSpace(request.Status) ? "ACTIVE" : request.Status.Trim().ToUpperInvariant(),
+            TrackImei = request.TrackImei
         };
 
         if (request.Images is { Count: > 0 })
@@ -285,10 +289,11 @@ public sealed class ProductService : IProductService
             }
         }
 
+        var variantPairs = new List<(CreateProductVariantRequest Req, ProductVariantEntity Entity)>();
         foreach (var v in request.Variants)
         {
             var salePrice = v.SalePrice ?? v.ListPrice;
-            product.Variants.Add(new ProductVariantEntity
+            var entity = new ProductVariantEntity
             {
                 Sku = v.Sku.Trim(),
                 Color = v.Color?.Trim(),
@@ -307,11 +312,37 @@ public sealed class ProductService : IProductService
                     ReservedQty = 0,
                     MinThreshold = v.MinThreshold ?? 5
                 }
-            });
+            };
+            product.Variants.Add(entity);
+            variantPairs.Add((v, entity));
         }
 
         _db.Products.Add(product);
         await _db.SaveChangesAsync(ct);
+
+        if (request.TrackImei && _imeiManager is not null)
+        {
+            var hasRegisteredImei = false;
+            foreach (var (reqVariant, entity) in variantPairs)
+            {
+                if (reqVariant.InitialOnHandQty > 0)
+                {
+                    await _imeiManager.RegisterVariantImeisAsync(
+                        entity.VariantId,
+                        reqVariant.InitialOnHandQty,
+                        reqVariant.ImeiCodes,
+                        reqVariant.AutoGenerateImei ?? true,
+                        null,
+                        $"Khởi tạo tồn kho sản phẩm {product.Name}",
+                        ct);
+                    hasRegisteredImei = true;
+                }
+            }
+            if (hasRegisteredImei)
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+        }
 
         await NotifyProductAsync("CREATED", product.ProductId, ct);
         return await GetByIdAsync(product.ProductId, includeInactive: true, ct);
@@ -344,6 +375,7 @@ public sealed class ProductService : IProductService
         }
         if (request.Description is not null) product.Description = request.Description.Trim();
         if (request.WarrantyPolicy is not null) product.WarrantyPolicy = request.WarrantyPolicy.Trim();
+        if (request.TrackImei.HasValue) product.TrackImei = request.TrackImei.Value;
 
         if (request.Specs is not null)
         {
@@ -387,8 +419,8 @@ public sealed class ProductService : IProductService
 
     public async Task<ProductVariantDto> AddVariantAsync(long productId, CreateProductVariantRequest request, CancellationToken ct = default)
     {
-        if (!await _db.Products.AnyAsync(p => p.ProductId == productId, ct))
-            throw AppException.NotFound("Không tìm thấy sản phẩm.");
+        var product = await _db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.ProductId == productId, ct)
+            ?? throw AppException.NotFound("Không tìm thấy sản phẩm.");
 
         var sku = request.Sku.Trim();
         if (await _db.ProductVariants.AnyAsync(v => v.Sku == sku, ct))
@@ -418,6 +450,20 @@ public sealed class ProductService : IProductService
 
         _db.ProductVariants.Add(variant);
         await _db.SaveChangesAsync(ct);
+
+        if (product.TrackImei && request.InitialOnHandQty > 0 && _imeiManager is not null)
+        {
+            await _imeiManager.RegisterVariantImeisAsync(
+                variant.VariantId,
+                request.InitialOnHandQty,
+                request.ImeiCodes,
+                request.AutoGenerateImei ?? true,
+                null,
+                $"Khởi tạo tồn kho biến thể {variant.Sku}",
+                ct);
+            await _db.SaveChangesAsync(ct);
+        }
+
         await NotifyProductAsync("VARIANT_ADDED", productId, ct);
         return MapVariant(variant);
     }
@@ -564,7 +610,8 @@ public sealed class ProductService : IProductService
             p.Status == "ACTIVE" && activeVariants.Any(v => v.AvailableQty > 0),
             p.SoldCount,
             p.CreatedAt.ToString("O"),
-            p.UpdatedAt.ToString("O"));
+            p.UpdatedAt.ToString("O"),
+            p.TrackImei);
     }
 
     private static ProductVariantDto MapVariant(ProductVariantEntity v)

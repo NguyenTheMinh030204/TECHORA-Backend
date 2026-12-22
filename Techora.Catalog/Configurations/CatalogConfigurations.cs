@@ -69,6 +69,7 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<ProductEntit
         e.Property(x => x.WarrantyPolicy).HasColumnName("warranty_policy").HasMaxLength(500);
         e.Property(x => x.Status).HasColumnName("status").HasMaxLength(32).HasDefaultValue("ACTIVE");
         e.Property(x => x.SoldCount).HasColumnName("sold_count").HasDefaultValue(0);
+        e.Property(x => x.TrackImei).HasColumnName("track_imei").HasDefaultValue(false);
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
         e.HasOne(x => x.Category).WithMany(c => c.Products).HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.Restrict);

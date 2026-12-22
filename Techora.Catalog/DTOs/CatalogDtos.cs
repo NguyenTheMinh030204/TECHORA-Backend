@@ -148,7 +148,8 @@ public sealed record ProductDto(
     bool IsAvailable,
     int SoldCount,
     string CreatedAt,
-    string UpdatedAt);
+    string UpdatedAt,
+    bool TrackImei = false);
 
 public sealed record PaginationDto(int CurrentPage, int PageSize, long TotalItems, int TotalPages);
 public sealed record ProductListResponseDto(List<ProductDto> Items, long Total, PaginationDto Pagination);
@@ -168,7 +169,9 @@ public sealed record CreateProductVariantRequest(
     [Range(0, double.MaxValue)] decimal? CompareAtPrice,
     int InitialOnHandQty = 0,
     int? MinThreshold = 5,
-    string? ImageUrl = null);
+    string? ImageUrl = null,
+    bool? AutoGenerateImei = null,
+    List<string>? ImeiCodes = null);
 
 public sealed record CreateAdminProductRequest(
     long CategoryId,
@@ -179,7 +182,8 @@ public sealed record CreateAdminProductRequest(
     string? Status,
     List<CreateProductImageRequest>? Images,
     List<CreateProductSpecRequest>? Specs,
-    [Required, MinLength(1)] List<CreateProductVariantRequest> Variants);
+    [Required, MinLength(1)] List<CreateProductVariantRequest> Variants,
+    bool TrackImei = false);
 
 public sealed record UpdateAdminProductRequest(
     string? Name,
@@ -188,7 +192,8 @@ public sealed record UpdateAdminProductRequest(
     string? Description,
     string? WarrantyPolicy,
     List<CreateProductSpecRequest>? Specs,
-    List<CreateProductImageRequest>? Images);
+    List<CreateProductImageRequest>? Images,
+    bool? TrackImei = null);
 
 public sealed record UpdateProductVariantRequest(
     string? Sku,
