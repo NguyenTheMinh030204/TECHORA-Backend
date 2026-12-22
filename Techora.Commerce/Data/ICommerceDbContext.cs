@@ -24,6 +24,8 @@ public interface ICommerceDbContext
     DbSet<CartItemEntity> CartItems { get; }
     DbSet<WishlistEntity> Wishlists { get; }
     DbSet<InventoryTransactionEntity> InventoryTransactions { get; }
+    DbSet<ProductImeiEntity> ProductImeis { get; }
+    DbSet<ImeiHistoryEntity> ImeiHistories { get; }
     DbSet<StockReservationEntity> StockReservations { get; }
     DbSet<PromotionEntity> Promotions { get; }
     DbSet<PromotionVariantEntity> PromotionVariants { get; }

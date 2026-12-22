@@ -160,3 +160,49 @@ public sealed class VoucherConfiguration : IEntityTypeConfiguration<VoucherEntit
         e.HasIndex(x => x.VoucherCode).IsUnique().HasDatabaseName("uk_vouchers_code");
     }
 }
+
+public sealed class ProductImeiConfiguration : IEntityTypeConfiguration<ProductImeiEntity>
+{
+    public void Configure(EntityTypeBuilder<ProductImeiEntity> e)
+    {
+        e.ToTable("product_imeis");
+        e.HasKey(x => x.ImeiId);
+        e.Property(x => x.ImeiId).HasColumnName("imei_id").ValueGeneratedOnAdd();
+        e.Property(x => x.VariantId).HasColumnName("variant_id");
+        e.Property(x => x.ImeiCode).HasColumnName("imei_code").HasMaxLength(64).IsRequired();
+        e.Property(x => x.Status).HasColumnName("status").HasMaxLength(32).HasDefaultValue("IN_STOCK").IsRequired();
+        e.Property(x => x.OrderId).HasColumnName("order_id");
+        e.Property(x => x.OrderItemId).HasColumnName("order_item_id");
+        e.Property(x => x.WarrantyMonths).HasColumnName("warranty_months").HasDefaultValue(12);
+        e.Property(x => x.SoldAt).HasColumnName("sold_at");
+        e.Property(x => x.WarrantyExpiresAt).HasColumnName("warranty_expires_at");
+        e.Property(x => x.Notes).HasColumnName("notes").HasMaxLength(500);
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+
+        e.HasIndex(x => x.ImeiCode).IsUnique().HasDatabaseName("uk_product_imeis_code");
+        e.HasIndex(x => new { x.VariantId, x.Status }).HasDatabaseName("idx_product_imeis_variant_status");
+        e.HasIndex(x => x.OrderId).HasDatabaseName("idx_product_imeis_order");
+        e.HasOne(x => x.Variant).WithMany().HasForeignKey(x => x.VariantId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public sealed class ImeiHistoryConfiguration : IEntityTypeConfiguration<ImeiHistoryEntity>
+{
+    public void Configure(EntityTypeBuilder<ImeiHistoryEntity> e)
+    {
+        e.ToTable("imei_histories");
+        e.HasKey(x => x.HistoryId);
+        e.Property(x => x.HistoryId).HasColumnName("history_id").ValueGeneratedOnAdd();
+        e.Property(x => x.ImeiId).HasColumnName("imei_id");
+        e.Property(x => x.Action).HasColumnName("action").HasMaxLength(40).IsRequired();
+        e.Property(x => x.OrderId).HasColumnName("order_id");
+        e.Property(x => x.PerformedByUserId).HasColumnName("performed_by_user_id");
+        e.Property(x => x.Note).HasColumnName("note").HasMaxLength(500);
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+
+        e.HasIndex(x => new { x.ImeiId, x.CreatedAt }).HasDatabaseName("idx_imei_histories_imei_created");
+        e.HasOne(x => x.Imei).WithMany(i => i.Histories).HasForeignKey(x => x.ImeiId).OnDelete(DeleteBehavior.Cascade);
+        e.HasOne(x => x.PerformedBy).WithMany().HasForeignKey(x => x.PerformedByUserId).OnDelete(DeleteBehavior.SetNull);
+    }
+}

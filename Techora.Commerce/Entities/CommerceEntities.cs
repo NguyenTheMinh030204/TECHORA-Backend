@@ -143,3 +143,35 @@ public sealed class VoucherEntity
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+public sealed class ProductImeiEntity
+{
+    public long ImeiId { get; set; }
+    public long VariantId { get; set; }
+    public ProductVariantEntity Variant { get; set; } = null!;
+    public string ImeiCode { get; set; } = string.Empty;
+    public string Status { get; set; } = "IN_STOCK"; // IN_STOCK | SOLD | DEFECTIVE
+    public long? OrderId { get; set; }
+    public long? OrderItemId { get; set; }
+    public int WarrantyMonths { get; set; } = 12;
+    public DateTime? SoldAt { get; set; }
+    public DateTime? WarrantyExpiresAt { get; set; }
+    public string? Notes { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    public ICollection<ImeiHistoryEntity> Histories { get; set; } = new List<ImeiHistoryEntity>();
+}
+
+public sealed class ImeiHistoryEntity
+{
+    public long HistoryId { get; set; }
+    public long ImeiId { get; set; }
+    public ProductImeiEntity Imei { get; set; } = null!;
+    public string Action { get; set; } = string.Empty; // IMPORT | SOLD | WARRANTY_ACTIVE | RETURN_RESTOCK | RETURN_DEFECTIVE | STATUS_UPDATE
+    public long? OrderId { get; set; }
+    public long? PerformedByUserId { get; set; }
+    public UserEntity? PerformedBy { get; set; }
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

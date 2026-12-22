@@ -48,6 +48,7 @@ public static class DatabaseInitializer
         if (db.Database.IsRelational())
         {
             await EnsureUserAvatarColumnAsync(db, logger, ct);
+            await EnsureImeiSchemaAsync(db, logger, ct);
             await EnsureLiveChatTablesAsync(db, ct);
             await EnsureUserSearchHistoryTableAsync(db, ct);
             await EnsureOrderIdempotencyIndexAsync(db, logger, ct);
@@ -110,6 +111,55 @@ public static class DatabaseInitializer
         {
             logger.LogDebug(ex, "Skipping ALTER TABLE users ADD COLUMN avatar_url (likely already exists).");
         }
+    }
+
+    private static async Task EnsureImeiSchemaAsync(TechoraDbContext db, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE products ADD COLUMN track_imei TINYINT(1) NOT NULL DEFAULT 0 AFTER sold_count;",
+                ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Skipping ALTER TABLE products ADD COLUMN track_imei (likely already exists).");
+        }
+
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS product_imeis (
+                imei_id BIGINT NOT NULL AUTO_INCREMENT,
+                variant_id BIGINT NOT NULL,
+                imei_code VARCHAR(64) NOT NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'IN_STOCK',
+                order_id BIGINT NULL,
+                order_item_id BIGINT NULL,
+                warranty_months INT NOT NULL DEFAULT 12,
+                sold_at DATETIME(6) NULL,
+                warranty_expires_at DATETIME(6) NULL,
+                notes VARCHAR(500) NULL,
+                created_at DATETIME(6) NOT NULL,
+                updated_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (imei_id),
+                UNIQUE KEY uk_product_imeis_code (imei_code),
+                INDEX idx_product_imeis_variant_status (variant_id, status),
+                INDEX idx_product_imeis_order (order_id)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
+
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS imei_histories (
+                history_id BIGINT NOT NULL AUTO_INCREMENT,
+                imei_id BIGINT NOT NULL,
+                action VARCHAR(40) NOT NULL,
+                order_id BIGINT NULL,
+                performed_by_user_id BIGINT NULL,
+                note VARCHAR(500) NULL,
+                created_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (history_id),
+                INDEX idx_imei_histories_imei_created (imei_id, created_at)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
     }
 
     private static async Task EnsureLiveChatTablesAsync(TechoraDbContext db, CancellationToken ct)

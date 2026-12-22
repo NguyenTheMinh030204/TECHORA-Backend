@@ -43,6 +43,8 @@ public sealed class TechoraDbContext(DbContextOptions<TechoraDbContext> options)
     public DbSet<CartItemEntity> CartItems => Set<CartItemEntity>();
     public DbSet<WishlistEntity> Wishlists => Set<WishlistEntity>();
     public DbSet<InventoryTransactionEntity> InventoryTransactions => Set<InventoryTransactionEntity>();
+    public DbSet<ProductImeiEntity> ProductImeis => Set<ProductImeiEntity>();
+    public DbSet<ImeiHistoryEntity> ImeiHistories => Set<ImeiHistoryEntity>();
     public DbSet<StockReservationEntity> StockReservations => Set<StockReservationEntity>();
     public DbSet<PromotionEntity> Promotions => Set<PromotionEntity>();
     public DbSet<PromotionVariantEntity> PromotionVariants => Set<PromotionVariantEntity>();
