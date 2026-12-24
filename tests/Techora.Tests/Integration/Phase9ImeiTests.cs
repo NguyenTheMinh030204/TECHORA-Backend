@@ -133,5 +133,37 @@ public sealed class Phase9ImeiTests
         Assert.Contains(history, h => h.Action == "SOLD");
         Assert.Contains(history, h => h.Action == "WARRANTY_ACTIVE");
         Assert.Contains(history, h => h.Action == "RETURN_RESTOCK");
+
+        // 6. Tạo sản phẩm mới với WarrantyPolicy 24 tháng -> IMEI tự sinh có WarrantyMonths = 24
+        var create24Res = await staffClient.PostAsJsonAsync("/api/v1/admin/products", new
+        {
+            name = "Máy Test Bảo Hành 24 Tháng",
+            slug = $"may-test-bh-24-{Guid.NewGuid():N}",
+            categoryId = 1,
+            brandId = 1,
+            warrantyPolicy = "Bảo hành chính hãng 24 tháng",
+            trackImei = true,
+            variants = new[]
+            {
+                new
+                {
+                    sku = $"SKU-BH24-{Guid.NewGuid().ToString("N")[..8]}",
+                    color = "Đen",
+                    romGb = 256,
+                    price = 15000000m,
+                    initialOnHandQty = 1,
+                    autoGenerateImei = true
+                }
+            }
+        });
+        Assert.Equal(HttpStatusCode.Created, create24Res.StatusCode);
+        var createdProd = await create24Res.Content.ReadFromJsonAsync<JsonElement>(JsonOpts);
+        var createdVariantId = createdProd.GetProperty("data").GetProperty("variants")[0].GetProperty("variantId").GetInt64();
+        var avail24 = await (await staffClient.GetAsync($"/api/v1/admin/imeis/variant/{createdVariantId}/available"))
+            .Content.ReadFromJsonAsync<ApiResponse<List<string>>>(JsonOpts);
+        Assert.NotEmpty(avail24!.Data!);
+        var lookup24 = (await (await publicClient.GetAsync($"/api/v1/imeis/warranty/{avail24.Data![0]}"))
+            .Content.ReadFromJsonAsync<ApiResponse<PublicWarrantyLookupDto>>(JsonOpts))!.Data!;
+        Assert.Equal(24, lookup24.WarrantyMonths);
     }
 }

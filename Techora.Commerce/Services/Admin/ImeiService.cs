@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Techora.Catalog.Entities;
 using Techora.Commerce.Data;
@@ -340,11 +341,52 @@ public sealed class ImeiService : IImeiService, IImeiManager
         bool autoGenerate,
         long? operatorUserId,
         string? note,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int? warrantyMonths = null)
     {
         if (quantity <= 0) return [];
+
+        int effectiveMonths;
+        if (warrantyMonths is > 0)
+        {
+            effectiveMonths = warrantyMonths.Value;
+        }
+        else
+        {
+            var policy = await _db.ProductVariants
+                .AsNoTracking()
+                .Where(v => v.VariantId == variantId)
+                .Select(v => v.Product.WarrantyPolicy)
+                .FirstOrDefaultAsync(ct);
+            effectiveMonths = ParseWarrantyMonths(policy);
+        }
+
         return await RegisterVariantImeisCoreAsync(
-            variantId, quantity, imeiCodes, autoGenerate, operatorUserId, note, 12, DateTime.UtcNow, ct);
+            variantId, quantity, imeiCodes, autoGenerate, operatorUserId, note, effectiveMonths, DateTime.UtcNow, ct);
+    }
+
+    // Tự động trích xuất số tháng bảo hành từ chuỗi WarrantyPolicy (vd: "24 tháng", "2 năm"), mặc định 12 tháng
+    private static int ParseWarrantyMonths(string? warrantyPolicy)
+    {
+        if (string.IsNullOrWhiteSpace(warrantyPolicy))
+        {
+            return 12;
+        }
+
+        var text = warrantyPolicy.Trim();
+        var monthMatch = Regex.Match(text, @"(\d+)\s*(?:tháng|thang|thg|months?|mos?)\b", RegexOptions.IgnoreCase);
+        if (monthMatch.Success && int.TryParse(monthMatch.Groups[1].Value, out var months) && months > 0)
+        {
+            return Math.Clamp(months, 1, 120);
+        }
+
+        var yearMatch = Regex.Match(text, @"(\d+)\s*(?:năm|nam|years?|yrs?)\b", RegexOptions.IgnoreCase);
+        if (yearMatch.Success && int.TryParse(yearMatch.Groups[1].Value, out var years) && years > 0)
+        {
+            return Math.Clamp(years * 12, 1, 120);
+        }
+
+        return 12;
     }
 
     public async Task AssignImeisForOrderAsync(
@@ -525,11 +567,16 @@ public sealed class ImeiService : IImeiService, IImeiManager
         }
     }
 
-    public async Task<Dictionary<long, List<string>>> GetOrderItemImeisAsync(long orderId, CancellationToken ct = default)
+    public Task<Dictionary<long, List<string>>> GetOrderItemImeisAsync(long orderId, CancellationToken ct = default)
+        => GetOrderItemImeisByOrderIdsAsync([orderId], ct);
+
+    public async Task<Dictionary<long, List<string>>> GetOrderItemImeisByOrderIdsAsync(
+        IReadOnlyList<long> orderIds, CancellationToken ct = default)
     {
+        if (orderIds.Count == 0) return [];
         var rows = await _db.ProductImeis
             .AsNoTracking()
-            .Where(i => i.OrderId == orderId && i.OrderItemId.HasValue)
+            .Where(i => i.OrderId.HasValue && orderIds.Contains(i.OrderId.Value) && i.OrderItemId.HasValue)
             .OrderBy(i => i.ImeiId)
             .Select(i => new { OrderItemId = i.OrderItemId!.Value, i.ImeiCode })
             .ToListAsync(ct);

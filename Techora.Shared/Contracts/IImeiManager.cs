@@ -16,7 +16,8 @@ public interface IImeiManager
         bool autoGenerate,
         long? operatorUserId,
         string? note,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        int? warrantyMonths = null);
 
     /// <summary>Gán và xuất kho IMEI thật cho các dòng đơn hàng có bật TrackImei.</summary>
     Task AssignImeisForOrderAsync(
@@ -44,6 +45,11 @@ public interface IImeiManager
     /// <summary>Lấy danh sách IMEI đã xuất theo từng OrderItemId của đơn hàng.</summary>
     Task<Dictionary<long, List<string>>> GetOrderItemImeisAsync(
         long orderId,
+        CancellationToken ct = default);
+
+    /// <summary>Lấy danh sách IMEI đã xuất theo từng OrderItemId cho nhiều đơn hàng.</summary>
+    Task<Dictionary<long, List<string>>> GetOrderItemImeisByOrderIdsAsync(
+        IReadOnlyList<long> orderIds,
         CancellationToken ct = default);
 
     /// <summary>Lấy danh sách IMEI đã xuất theo từng OrderId (batch cho bảng vận đơn).</summary>
