@@ -60,7 +60,10 @@ public sealed record OrderItemImeiRequirementDto(
     int Quantity,
     bool TrackImei,
     List<string> AssignedImeis,
-    List<string> AvailableImeis);
+    List<string> AvailableImeis,
+    decimal UnitPrice = 0,
+    string? Color = null,
+    string? Rom = null);
 
 public sealed record PackExportOrderRequest(
     string? Note = null,
@@ -154,7 +157,14 @@ public sealed record MyOrderItemResponseDto(
     int ItemsCount,
     string? FirstItemName,
     string? FirstItemImage,
-    string CreatedAt);
+    string CreatedAt,
+    string? RecipientName = null,
+    string? RecipientPhone = null,
+    string? ShippingAddress = null,
+    string? UpdatedAt = null,
+    string? CompletedAt = null,
+    List<OrderItemResponseDto>? Items = null,
+    List<OrderStatusHistoryResponseDto>? StatusHistory = null);
 
 public sealed record CancelOrderResponseDto(
     long OrderId,

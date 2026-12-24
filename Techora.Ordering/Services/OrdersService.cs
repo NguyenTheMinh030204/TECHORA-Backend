@@ -367,6 +367,7 @@ public sealed class OrdersService : IOrdersService
         var query = _db.Orders
             .AsNoTracking()
             .Include(o => o.Items)
+                .ThenInclude(i => i.Variant)
             .Where(o => o.UserId == userId);
 
         if (!string.IsNullOrWhiteSpace(status) && !status.Equals("ALL", StringComparison.OrdinalIgnoreCase))
@@ -383,9 +384,50 @@ public sealed class OrdersService : IOrdersService
             .Take(safeSize)
             .ToListAsync(ct);
 
+        var orderIds = rows.Select(o => o.OrderId).ToList();
+        var historiesByOrderId = orderIds.Count == 0
+            ? new Dictionary<long, List<OrderStatusHistoryResponseDto>>()
+            : (await _db.OrderStatusHistories
+                .AsNoTracking()
+                .Where(h => orderIds.Contains(h.OrderId))
+                .Include(h => h.ChangedBy)
+                .OrderByDescending(h => h.CreatedAt)
+                .ThenByDescending(h => h.HistoryId)
+                .ToListAsync(ct))
+                .GroupBy(h => h.OrderId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(h => new OrderStatusHistoryResponseDto(
+                        h.HistoryId,
+                        h.PreviousStatus,
+                        h.NewStatus,
+                        h.Note,
+                        h.ChangedBy is not null ? $"{h.ChangedBy.FullName} ({h.ChangedBy.Role})" : "Hệ thống",
+                        OrderStateMachine.FormatIsoUtc(h.CreatedAt))).ToList());
+
+        var itemImeis = (_imeiManager is not null && orderIds.Count > 0)
+            ? await _imeiManager.GetOrderItemImeisByOrderIdsAsync(orderIds, ct)
+            : new Dictionary<long, List<string>>();
+
         var items = rows.Select(o =>
         {
             var first = o.Items.FirstOrDefault();
+            var orderItems = o.Items.Select(i => new OrderItemResponseDto(
+                i.OrderItemId,
+                i.VariantId,
+                i.Variant?.ProductId ?? 0,
+                i.ProductNameSnapshot,
+                i.SkuSnapshot,
+                i.ColorSnapshot,
+                i.RomSnapshot,
+                i.ImageUrl,
+                i.Price,
+                i.Quantity,
+                i.TotalPrice,
+                itemImeis.TryGetValue(i.OrderItemId, out var imeiCodes) && imeiCodes.Count > 0 ? imeiCodes : null)).ToList();
+
+            historiesByOrderId.TryGetValue(o.OrderId, out var history);
+
             return new MyOrderItemResponseDto(
                 o.OrderId,
                 o.OrderCode,
@@ -396,7 +438,14 @@ public sealed class OrdersService : IOrdersService
                 o.Items.Sum(i => i.Quantity),
                 first?.ProductNameSnapshot,
                 first?.ImageUrl,
-                OrderStateMachine.FormatIsoUtc(o.CreatedAt));
+                OrderStateMachine.FormatIsoUtc(o.CreatedAt),
+                o.RecipientName,
+                o.RecipientPhone,
+                o.ShippingAddress,
+                OrderStateMachine.FormatIsoUtc(o.UpdatedAt),
+                OrderStateMachine.FormatIsoUtc(o.CompletedAt),
+                orderItems,
+                history ?? []);
         }).ToList();
 
         return PageResponse<MyOrderItemResponseDto>.Of(items, safePage, safeSize, total);
@@ -750,7 +799,7 @@ public sealed class OrdersService : IOrdersService
 
         var variantIds = items.Select(i => i.VariantId).Distinct().ToList();
         var availableMap = _imeiManager is not null
-            ? await _imeiManager.GetAvailableImeisByVariantsAsync(variantIds, 100, ct)
+            ? await _imeiManager.GetAvailableImeisByVariantsAsync(variantIds, 500, ct)
             : new Dictionary<long, List<string>>();
         var assignedMap = _imeiManager is not null
             ? await _imeiManager.GetOrderItemImeisAsync(orderId, ct)
@@ -764,7 +813,10 @@ public sealed class OrdersService : IOrdersService
             i.Quantity,
             i.Variant.Product.TrackImei,
             assignedMap.TryGetValue(i.OrderItemId, out var assigned) ? assigned : [],
-            availableMap.TryGetValue(i.VariantId, out var avail) ? avail : [])).ToList();
+            availableMap.TryGetValue(i.VariantId, out var avail) ? avail : [],
+            i.Price,
+            i.ColorSnapshot,
+            i.RomSnapshot)).ToList();
     }
 
     public async Task<PackExportOrderResponseDto> PackAndExportOrderAsync(
