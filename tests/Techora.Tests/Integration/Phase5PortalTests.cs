@@ -47,7 +47,7 @@ public sealed class Phase5PortalTests
         var bannersResp = await publicClient.GetAsync("/nextgen/api/v1/banners");
         Assert.Equal(HttpStatusCode.OK, bannersResp.StatusCode);
         var banners = (await bannersResp.Content.ReadFromJsonAsync<ApiResponse<List<BannerItemDto>>>(JsonOpts))!.Data!;
-        Assert.Equal(2, banners.Count);
+        Assert.Equal(3, banners.Count);
 
         // 2. Nhân viên tạo & cập nhật FAQ -> Public đọc danh sách FAQ đã gom nhóm
         var createFaq = await staffClient.PostAsJsonAsync(

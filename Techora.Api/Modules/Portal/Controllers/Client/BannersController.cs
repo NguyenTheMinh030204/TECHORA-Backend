@@ -43,7 +43,15 @@ public sealed class BannersController : ControllerBase
                 $"{baseUrl}/{bucket}/banner2.png",
                 "/products?category=laptop",
                 "Khám Phá Laptop & PC",
-                "LAPTOP_PC")
+                "LAPTOP_PC"),
+            new(
+                3,
+                "ĐIỆN THOẠI & PHỤ KIỆN TECHORA",
+                "Chính hãng 100% • Giao nhanh toàn quốc",
+                $"{baseUrl}/{bucket}/banner3.png",
+                "/products?category=phone",
+                "Xem Điện Thoại",
+                "PHONE_ACCESSORY")
         };
 
         return Ok(ApiResponse<List<BannerItemDto>>.Ok("Lấy danh sách banner thành công", banners));
